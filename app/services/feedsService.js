@@ -105,6 +105,31 @@ sputnik.factory('feedsService', function ($rootScope, feedsStorage, opml) {
                     feedsStorage.setFeedValue(feedModel.url, 'favicon', value);
                 }
             },
+            get faviconMode() {
+                var m = feedModel.faviconMode;
+                if (m === 'custom' || m === 'generic' || m === 'nik' || m === 'none' || m === 'auto') {
+                    return m;
+                }
+                return 'auto';
+            },
+            set faviconMode(value) {
+                var valid = (value === 'custom' || value === 'generic' || value === 'nik' || value === 'none' || value === 'auto') ? value : 'auto';
+                feedsStorage.setFeedValue(feedModel.url, 'faviconMode', valid);
+            },
+            get customFavicon() {
+                return feedModel.customFavicon || '';
+            },
+            set customFavicon(value) {
+                feedsStorage.setFeedValue(feedModel.url, 'customFavicon', value || '');
+            },
+            get faviconUnderlay() {
+                var u = feedModel.faviconUnderlay;
+                return (u === 'black' || u === 'white') ? u : '';
+            },
+            set faviconUnderlay(value) {
+                var valid = (value === 'black' || value === 'white') ? value : '';
+                feedsStorage.setFeedValue(feedModel.url, 'faviconUnderlay', valid);
+            },
             
             get category() {
                 return feedModel.category;

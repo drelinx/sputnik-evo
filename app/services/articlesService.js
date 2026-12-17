@@ -206,6 +206,8 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         art.relativeTime = formatRelativeTime(art.pubTime);
         art.formattedDate = art.pubDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
         art.siteHost = getSiteHost(art.link || art.feedUrl);
+        art.author = art.author ? String(art.author).trim() : '';
+        art.shortAuthor = art.author.length > 16 ? (art.author.slice(0, 15).trim() + '\u2026') : art.author;
         art.isSaved = Boolean(art.isSaved);
         art.isDeleted = Boolean(art.isDeleted);
         art.trashDaysLeft = art.isDeleted ? daysLeftInTrash(art.deletedAt) : null;
@@ -257,7 +259,8 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
             this.deletedAt = flag ? Date.now() : null;
             this.trashDaysLeft = flag ? 7 : null;
             var that = this;
-            articlesStorage.setArticleDeleteState(this.guid, flag)
+            var maxTrash = (flag && config.limitDeletedArticles) ? config.maxDeletedArticles : null;
+            articlesStorage.setArticleDeleteState(this.guid, flag, maxTrash)
             .then(function () {
                 return recountUnread(that.feed ? that.feed.url : that.feedUrl);
             })
@@ -421,7 +424,8 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     }
     
     function cleanArticlesInFeeds(feedUrls, olderThanTime) {
-        return articlesStorage.cleanArticles(feedUrls, olderThanTime)
+        var maxTrash = config.limitDeletedArticles ? config.maxDeletedArticles : null;
+        return articlesStorage.cleanArticles(feedUrls, olderThanTime, maxTrash)
         .then(function (res) {
             return Q.all(feedUrls.map(function (feedUrl) {
                 return recountUnread(feedUrl);
@@ -437,6 +441,18 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     
     function emptyTrash() {
         return articlesStorage.emptyTrash()
+        .then(function (res) {
+            return refreshStats().then(function () { return res; });
+        });
+    }
+    
+    function enforceTrashLimit() {
+        if (!config.limitDeletedArticles) {
+            var d = Q.defer();
+            d.resolve({ ok: true, numRemoved: 0 });
+            return d.promise;
+        }
+        return articlesStorage.enforceTrashLimit(config.maxDeletedArticles)
         .then(function (res) {
             return refreshStats().then(function () { return res; });
         });
@@ -618,6 +634,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                 tags: data.tags || [],
                 preferences: {
                     articlesPerPage: config.articlesPerPage,
+                    deleteOldArticles: config.deleteOldArticles,
                     keepArticlesForMonths: config.keepArticlesForMonths,
                     keepTaggedArticlesForever: config.keepTaggedArticlesForever,
                     keepSavedArticlesForever: config.keepSavedArticlesForever,
@@ -631,6 +648,12 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                     streamThumbnails: config.streamThumbnails,
                     autoMarkReadOnOpen: config.autoMarkReadOnOpen,
                     saveArticleOnTag: config.saveArticleOnTag,
+                    excludePinnedFromFeedCap: config.excludePinnedFromFeedCap,
+                    limitDeletedArticles: config.limitDeletedArticles,
+                    maxDeletedArticles: config.maxDeletedArticles,
+                    articleSortBy: config.articleSortBy,
+                    articleSortDir: config.articleSortDir,
+                    scrollLinesPerJump: config.scrollLinesPerJump,
                     crtScanlines: config.crtScanlines,
                     glowingTitles: config.glowingTitles
                 }
@@ -649,12 +672,13 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
             feedsService.replaceWorkspace(snapshot.categories || [], snapshot.feeds || []);
             if (snapshot.preferences) {
                 var prefs = snapshot.preferences;
-                ['articlesPerPage', 'keepArticlesForMonths', 'keepTaggedArticlesForever',
+                ['articlesPerPage', 'deleteOldArticles', 'keepArticlesForMonths', 'keepTaggedArticlesForever',
                  'keepSavedArticlesForever', 'readingSurface', 'readingTypeface',
                  'readingFontSize', 'readingWidth', 'openingDropCaps',
                  'streamViewMode', 'streamExcerpts', 'streamThumbnails',
-                 'autoMarkReadOnOpen', 'saveArticleOnTag',
-                 'crtScanlines', 'glowingTitles'].forEach(function (key) {
+                 'autoMarkReadOnOpen', 'saveArticleOnTag', 'excludePinnedFromFeedCap',
+                 'limitDeletedArticles', 'maxDeletedArticles', 'articleSortBy', 'articleSortDir',
+                 'scrollLinesPerJump', 'crtScanlines', 'glowingTitles'].forEach(function (key) {
                     if (prefs[key] !== undefined) {
                         config[key] = prefs[key];
                     }
@@ -697,8 +721,12 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         restoreUnreadByGuids: restoreUnreadByGuids,
         cleanArticlesInFeeds: cleanArticlesInFeeds,
         emptyTrash: emptyTrash,
-        pruneFeed: function (feedUrl, maxEntries) {
-            return articlesStorage.pruneFeed(feedUrl, maxEntries)
+        enforceTrashLimit: enforceTrashLimit,
+        pruneFeed: function (feedUrl, maxEntries, excludePinnedFromCap) {
+            var excludePinned = (typeof excludePinnedFromCap === 'boolean')
+                ? excludePinnedFromCap
+                : Boolean(config.excludePinnedFromFeedCap);
+            return articlesStorage.pruneFeed(feedUrl, maxEntries, excludePinned)
             .then(function () {
                 return recountUnread(feedUrl);
             })

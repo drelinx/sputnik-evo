@@ -1,6 +1,6 @@
 'use strict';
 
-sputnik.factory('downloadService', function (net, feedParser, config, feedsService, articlesService, feedsWaitingRoom) {
+sputnik.factory('downloadService', function ($rootScope, net, feedParser, config, feedsService, articlesService, feedsWaitingRoom) {
     
     var Q = require('q');
     
@@ -165,6 +165,14 @@ sputnik.factory('downloadService', function (net, feedParser, config, feedsServi
                 parseFeed(url, buff).then(function () {
                     notify(url, 'ok');
                 }, function () {
+                    var badFeed = feedsService.getFeedByUrl(url);
+                    if (badFeed) {
+                        badFeed.healthStatus = 'dead';
+                        badFeed.healthLabel = 'Invalid feed';
+                        badFeed.healthDetail = 'URL responded, but XML is not valid RSS/Atom';
+                        badFeed.healthCheckedAt = Date.now();
+                        $rootScope.$broadcast('feedHealthUpdated', badFeed);
+                    }
                     notify(url, 'parseError');
                 });
                 
@@ -173,11 +181,27 @@ sputnik.factory('downloadService', function (net, feedParser, config, feedsServi
                     workingTasks -= 1;
                     return;
                 }
+                var failFeed = feedsService.getFeedByUrl(url);
+                var nowTs = Date.now();
                 switch (err && err.code) {
                     case '404':
+                        if (failFeed) {
+                            failFeed.healthStatus = 'dead';
+                            failFeed.healthLabel = '404 Not Found';
+                            failFeed.healthDetail = 'Feed address returned HTTP 404 (not found)';
+                            failFeed.healthCheckedAt = nowTs;
+                            $rootScope.$broadcast('feedHealthUpdated', failFeed);
+                        }
                         notify(url, '404');
                         break;
                     default:
+                        if (failFeed) {
+                            failFeed.healthStatus = 'dead';
+                            failFeed.healthLabel = (err && err.message && err.message.indexOf('HTTP ') === 0) ? err.message : 'Offline / Unreachable';
+                            failFeed.healthDetail = (err && err.message) ? ('Could not reach feed: ' + err.message) : 'Could not reach feed server';
+                            failFeed.healthCheckedAt = nowTs;
+                            $rootScope.$broadcast('feedHealthUpdated', failFeed);
+                        }
                         timeoutsInARow += 1;
                         notify(url, 'connectionError');
                         break;
@@ -257,10 +281,35 @@ sputnik.factory('downloadService', function (net, feedParser, config, feedsServi
             var feed = feedsService.getFeedByUrl(url);
             var digestOptions = {};
             if (feed) {
+                var nowTs = Date.now();
                 feed.averageActivity = calculateAverageActivity(result.articles);
-                feed.lastChecked = Date.now();
+                feed.lastChecked = nowTs;
+                var latestPubTime = null;
+                (result.articles || []).forEach(function (a) {
+                    if (a && a.pubDate) {
+                        var t = new Date(a.pubDate).getTime();
+                        if (Number.isFinite(t) && (latestPubTime === null || t > latestPubTime)) {
+                            latestPubTime = t;
+                        }
+                    }
+                });
+                var ninetyDaysAgo = nowTs - (90 * 24 * 60 * 60 * 1000);
+                if (!result.articles || result.articles.length === 0 || (latestPubTime !== null && latestPubTime < ninetyDaysAgo)) {
+                    feed.healthStatus = 'dormant';
+                    feed.healthLabel = 'Dormant';
+                    feed.healthDetail = (!result.articles || result.articles.length === 0)
+                        ? 'Feed reachable, 0 items'
+                        : 'Reachable, no posts in 90+ days';
+                } else {
+                    feed.healthStatus = 'healthy';
+                    feed.healthLabel = 'Healthy';
+                    feed.healthDetail = result.articles.length + ' items reachable';
+                }
+                feed.healthCheckedAt = nowTs;
+                $rootScope.$broadcast('feedHealthUpdated', feed);
                 if (typeof feed.maxEntries === 'number' && feed.maxEntries >= 1) {
                     digestOptions.maxEntries = feed.maxEntries;
+                    digestOptions.excludePinnedFromCap = Boolean(config.excludePinnedFromFeedCap);
                 }
                 if (feed.entryContentMode) {
                     digestOptions.entryContentMode = feed.entryContentMode;

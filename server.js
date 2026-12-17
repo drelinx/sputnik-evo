@@ -18,8 +18,11 @@ app.use(express.json({ limit: '25mb' }));
 // Ensure runtime data directories exist
 const dataDir = path.join(__dirname, 'data');
 const faviconsDir = path.join(dataDir, 'favicons');
+const backgroundsDir = path.join(dataDir, 'backgrounds');
 const articlesDbFile = path.join(dataDir, 'articles.json');
+const peapixCacheFile = path.join(dataDir, 'peapix-cache.json');
 fs.mkdirSync(faviconsDir, { recursive: true });
+fs.mkdirSync(backgroundsDir, { recursive: true });
 
 //---------------------------------------------------------
 // In-memory + JSON-backed Articles & Tags Store
@@ -96,7 +99,7 @@ function normalizeFetchError(err) {
     return 'unknownError';
 }
 
-async function fetchUrlBuffer(targetUrl, timeoutMs) {
+async function fetchUrlBuffer(targetUrl, timeoutMs, acceptHeader) {
     let parsedUrl;
     try {
         parsedUrl = new URL(targetUrl);
@@ -120,8 +123,8 @@ async function fetchUrlBuffer(targetUrl, timeoutMs) {
             redirect: 'follow',
             signal: AbortSignal.timeout(timeout),
             headers: {
-                'User-Agent': 'Sputnik News Reader',
-                'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*'
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                'Accept': acceptHeader || 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*'
             }
         });
     } catch (err) {
@@ -192,20 +195,45 @@ function parseFeedBuffer(bodyBuf) {
             }
         });
 
+        function pickAuthorString(val) {
+            if (!val) {
+                return '';
+            }
+            if (typeof val === 'string') {
+                return val.trim();
+            }
+            if (Array.isArray(val)) {
+                return val.map(pickAuthorString).filter(Boolean).join(', ').trim();
+            }
+            if (typeof val === 'object') {
+                if (typeof val['#'] === 'string') { return val['#'].trim(); }
+                if (typeof val.name === 'string') { return val.name.trim(); }
+                if (val.name && typeof val.name['#'] === 'string') { return val.name['#'].trim(); }
+            }
+            return '';
+        }
+
         parser.on('meta', (m) => {
             meta = {
                 title: m.title,
-                link: m.link
+                link: m.link,
+                author: pickAuthorString(m.author)
             };
         });
 
         parser.on('readable', function () {
             let item;
             while ((item = this.read())) {
+                const author = pickAuthorString(item.author)
+                    || pickAuthorString(item['dc:creator'])
+                    || pickAuthorString(item['itunes:author'])
+                    || (meta && meta.author ? meta.author : '')
+                    || '';
                 articles.push({
                     guid: item.guid,
                     link: item.link,
                     title: item.title,
+                    author: author,
                     description: item.description || item.summary || '',
                     pubDate: item.pubDate ? item.pubDate.toISOString() : null,
                     enclosures: Array.isArray(item.enclosures)
@@ -246,23 +274,8 @@ function findFeedUrlInHtml(html, baseUrl) {
     return null;
 }
 
-function findFaviconInHtml(siteUrl, html) {
-    const $ = cheerio.load(html);
-    let href = $('link[rel="icon"]').attr('href') ||
-               $('link[rel="shortcut icon"]').attr('href') ||
-               $('link[rel="Shortcut Icon"]').attr('href');
-    if (href) {
-        try {
-            return new URL(href, siteUrl).href;
-        } catch (e) {
-            return null;
-        }
-    }
-    return null;
-}
-
 function discoverImageType(buf) {
-    if (!buf || buf.length < 5) {
+    if (!buf || buf.length < 16) {
         return false;
     }
     if (buf.readUInt16LE(0) === 0 && buf.readUInt16LE(2) === 1) {
@@ -277,11 +290,215 @@ function discoverImageType(buf) {
     if (buf[0] === 0xff && buf[1] === 0xd8) {
         return 'jpg';
     }
-    const head = buf.slice(0, 128).toString('utf8').trim().toLowerCase();
+    if (buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP') {
+        return 'webp';
+    }
+    const head = buf.slice(0, 512).toString('utf8').trim().toLowerCase();
     if (head.includes('<svg')) {
         return 'svg';
     }
     return false;
+}
+
+function getPngDimensions(buf) {
+    if (!buf || buf.length < 24 || buf.slice(1, 4).toString() !== 'PNG') {
+        return null;
+    }
+    return {
+        width: buf.readUInt32BE(16),
+        height: buf.readUInt32BE(20)
+    };
+}
+
+function decodeDataImageUri(uri) {
+    if (!uri || typeof uri !== 'string') {
+        return null;
+    }
+    const match = uri.trim().match(/^data:(image\/[a-z0-9.+-]+)((?:;[^,]*)*),(.*)$/i);
+    if (!match) {
+        return null;
+    }
+    try {
+        const isBase64 = /(?:^|;)base64(?:$|;)/i.test(match[2] || '');
+        const payload = match[3] || '';
+        const buf = isBase64
+            ? Buffer.from(payload, 'base64')
+            : Buffer.from(decodeURIComponent(payload), 'utf8');
+        if (!buf || buf.length === 0 || buf.length > 512 * 1024) {
+            return null;
+        }
+        const imageType = discoverImageType(buf);
+        return imageType ? { buf, imageType } : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function scoreFaviconCandidate(relLower, sizesStr, hrefLower) {
+    let score = 0;
+    const tokens = relLower.split(/\s+/).filter(Boolean);
+    if (tokens.includes('icon')) {
+        score += 100;
+    } else if (tokens.includes('apple-touch-icon') || tokens.includes('apple-touch-icon-precomposed')) {
+        score += 75;
+    } else if (tokens.includes('fluid-icon')) {
+        score += 55;
+    } else {
+        score += 40;
+    }
+
+    if (sizesStr) {
+        const sLower = sizesStr.toLowerCase().trim();
+        if (sLower === 'any') {
+            score += 24;
+        } else {
+            const m = sLower.match(/(\d+)\s*x\s*(\d+)/);
+            if (m) {
+                const dim = parseInt(m[1], 10);
+                if (dim >= 32 && dim <= 192) {
+                    score += 30;
+                } else if (dim > 192) {
+                    score += 18;
+                } else if (dim >= 16) {
+                    score += 10;
+                }
+            }
+        }
+    }
+
+    if (/\.png(\?|$)/i.test(hrefLower)) {
+        score += 15;
+    } else if (/\.ico(\?|$)/i.test(hrefLower)) {
+        score += 10;
+    } else if (/\.svg(\?|$)/i.test(hrefLower)) {
+        score += 8;
+    } else if (/\.webp(\?|$)/i.test(hrefLower)) {
+        score += 8;
+    }
+
+    return score;
+}
+
+function findFaviconCandidatesInHtml(siteUrl, html) {
+    const $ = cheerio.load(html);
+    const seen = new Set();
+    const candidates = [];
+
+    function pushCandidate(rawHref, relLower, sizesStr) {
+        if (!rawHref) { return; }
+        const trimmed = String(rawHref).trim();
+        if (!trimmed) { return; }
+        let resolved;
+        if (/^data:image\//i.test(trimmed)) {
+            resolved = trimmed;
+        } else {
+            try {
+                resolved = new URL(trimmed, siteUrl).href;
+            } catch (e) {
+                return;
+            }
+            if (!/^https?:\/\//i.test(resolved)) {
+                return;
+            }
+        }
+        if (seen.has(resolved)) { return; }
+        seen.add(resolved);
+        candidates.push({
+            url: resolved,
+            score: scoreFaviconCandidate(relLower, sizesStr || '', resolved.toLowerCase())
+        });
+    }
+
+    $('link[href]').each((_, el) => {
+        const rel = ($(el).attr('rel') || '').toLowerCase().trim();
+        if (!rel) { return; }
+        const tokens = rel.split(/\s+/);
+        if (tokens.includes('icon') ||
+            tokens.includes('apple-touch-icon') ||
+            tokens.includes('apple-touch-icon-precomposed') ||
+            tokens.includes('fluid-icon')) {
+            pushCandidate($(el).attr('href'), rel, $(el).attr('sizes'));
+        }
+    });
+
+    $('meta[content]').each((_, el) => {
+        const name = ($(el).attr('name') || '').toLowerCase().trim();
+        if (name === 'msapplication-tileimage') {
+            pushCandidate($(el).attr('content'), 'msapplication-tileimage', '');
+        }
+    });
+
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates.map((c) => c.url);
+}
+
+function findFeedIconUrlsInXml(feedUrl, xmlText) {
+    if (!xmlText || typeof xmlText !== 'string') {
+        return [];
+    }
+    const $ = cheerio.load(xmlText, { xmlMode: true });
+    const urls = [];
+    const seen = new Set();
+
+    function add(raw) {
+        if (!raw) { return; }
+        try {
+            const abs = new URL(String(raw).trim(), feedUrl).href;
+            if (/^https?:\/\//i.test(abs) && !seen.has(abs)) {
+                seen.add(abs);
+                urls.push(abs);
+            }
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    add($('feed > icon').first().text());
+    add($('channel > image > url').first().text());
+    add($('feed > logo').first().text());
+    const itunesImg = $('channel > itunes\\:image, feed > itunes\\:image').first().attr('href');
+    add(itunesImg);
+
+    return urls;
+}
+
+const GENERIC_FEED_HOSTS = new Set([
+    'feeds.feedburner.com',
+    'feedproxy.google.com',
+    'feeds2.feedburner.com',
+    'rss.app',
+    'fetchrss.com',
+    'feedburner.com'
+]);
+
+function getFaviconHostCandidates(siteUrl, feedUrl) {
+    const hosts = [];
+    const seen = new Set();
+
+    function pushHost(rawUrl) {
+        if (!rawUrl || String(rawUrl).startsWith('sample://')) { return; }
+        try {
+            const u = new URL(rawUrl);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') { return; }
+            const h = u.hostname.toLowerCase();
+            if (!h || GENERIC_FEED_HOSTS.has(h)) { return; }
+            if (!seen.has(h)) {
+                seen.add(h);
+                hosts.push({ host: h, origin: u.origin });
+            }
+            const stripped = h.replace(/^(feeds?|rss|www)\./, '');
+            if (stripped && stripped !== h && stripped.includes('.') && !seen.has(stripped)) {
+                seen.add(stripped);
+                hosts.push({ host: stripped, origin: u.protocol + '//' + stripped });
+            }
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    pushHost(siteUrl);
+    pushHost(feedUrl);
+    return hosts;
 }
 
 //---------------------------------------------------------
@@ -308,8 +525,212 @@ app.get('/bower_components/q/q.js', (req, res) => {
 });
 
 app.use('/favicons', express.static(faviconsDir));
-app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+app.use('/backgrounds', express.static(backgroundsDir, {
+    setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+}));
+app.use('/src/assets/images', express.static(path.join(__dirname, 'src', 'assets', 'images'), {
+    setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+}));
 app.use(express.static(path.join(__dirname, 'app')));
+
+//---------------------------------------------------------
+// API Routes: Background Images (Peapix & Custom Upload)
+//---------------------------------------------------------
+
+const PEAPIX_COUNTRIES = new Set(['us', 'jp']);
+let peapixCache = {};
+if (fs.existsSync(peapixCacheFile)) {
+    try {
+        const parsedCache = JSON.parse(fs.readFileSync(peapixCacheFile, 'utf8'));
+        if (parsedCache && typeof parsedCache === 'object') {
+            peapixCache = parsedCache;
+        }
+    } catch (e) {
+        peapixCache = {};
+    }
+}
+
+function savePeapixCache() {
+    fs.writeFile(peapixCacheFile, JSON.stringify(peapixCache, null, 2), 'utf8', () => {});
+}
+
+function isSafePeapixUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') {
+        return false;
+    }
+    try {
+        const u = new URL(rawUrl);
+        if (u.protocol !== 'https:') {
+            return false;
+        }
+        const host = u.hostname.toLowerCase();
+        return host === 'peapix.com' || host.endsWith('.peapix.com');
+    } catch (e) {
+        return false;
+    }
+}
+
+function extractPeapixId(entry) {
+    if (entry && typeof entry.pageUrl === 'string') {
+        const m = entry.pageUrl.match(/\/bing\/(\d+)/i) || entry.pageUrl.match(/\/(\d+)(?:[/?#]|$)/);
+        if (m && m[1]) {
+            return m[1];
+        }
+    }
+    if (entry && typeof entry.fullUrl === 'string') {
+        const m2 = entry.fullUrl.match(/\/([a-z0-9]+)(?:_\d+)?\.(?:jpg|jpeg|png|webp)/i);
+        if (m2 && m2[1]) {
+            return m2[1];
+        }
+    }
+    return '';
+}
+
+function getPeapixRegionDate(country) {
+    try {
+        const tz = country === 'jp' ? 'Asia/Tokyo' : 'America/Los_Angeles';
+        const formatted = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date());
+        if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
+            return formatted;
+        }
+    } catch (e) {
+        // Fallback to UTC date string
+    }
+    return new Date().toISOString().slice(0, 10);
+}
+
+app.get('/api/background/peapix', async (req, res) => {
+    const rawCountry = String((req.query && req.query.country) || 'us').toLowerCase().trim();
+    const country = PEAPIX_COUNTRIES.has(rawCountry) ? rawCountry : 'us';
+    const force = req.query && (req.query.force === '1' || req.query.force === 'true');
+    const regionDate = getPeapixRegionDate(country);
+    const cacheKey = `${country}_${regionDate}`;
+
+    if (!force && peapixCache[cacheKey] && peapixCache[cacheKey].id && peapixCache[cacheKey].fullUrl) {
+        return res.json(Object.assign({ ok: true, cached: true }, peapixCache[cacheKey]));
+    }
+
+    try {
+        const apiUrl = `https://peapix.com/bing/feed?country=${encodeURIComponent(country)}&n=1`;
+        const response = await fetch(apiUrl, {
+            method: 'GET',
+            headers: {
+                'Accept': 'application/json',
+                'User-Agent': 'SputnikEvo/1.99b'
+            },
+            signal: AbortSignal.timeout(12000)
+        });
+        if (!response.ok) {
+            return res.status(502).json({ error: 'Peapix service returned status ' + response.status });
+        }
+        const payload = await response.json();
+        const first = Array.isArray(payload) && payload.length > 0 ? payload[0] : null;
+        if (!first) {
+            return res.status(502).json({ error: 'Peapix returned an empty feed' });
+        }
+        const fullUrl = isSafePeapixUrl(first.fullUrl)
+            ? first.fullUrl
+            : (isSafePeapixUrl(first.imageUrl) ? first.imageUrl : '');
+        const thumbUrl = isSafePeapixUrl(first.thumbUrl) ? first.thumbUrl : fullUrl;
+        const pageUrl = isSafePeapixUrl(first.pageUrl) ? first.pageUrl : '';
+        const imageId = extractPeapixId(first);
+        const itemDate = (typeof first.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first.date))
+            ? first.date
+            : regionDate;
+
+        if (!fullUrl || !imageId) {
+            return res.status(502).json({ error: 'Peapix response missing image URL or ID' });
+        }
+
+        const record = {
+            id: imageId,
+            date: itemDate,
+            country: country,
+            title: String(first.title || '').slice(0, 300),
+            copyright: String(first.copyright || '').slice(0, 300),
+            fullUrl: fullUrl,
+            thumbUrl: thumbUrl,
+            pageUrl: pageUrl
+        };
+        peapixCache[cacheKey] = record;
+        peapixCache[`${country}_${itemDate}`] = record;
+        savePeapixCache();
+        return res.json(Object.assign({ ok: true, cached: false }, record));
+    } catch (err) {
+        if (peapixCache[cacheKey] && peapixCache[cacheKey].fullUrl) {
+            return res.json(Object.assign({ ok: true, cached: true }, peapixCache[cacheKey]));
+        }
+        return res.status(502).json({ error: 'Could not reach Peapix API' });
+    }
+});
+
+function detectImageSignature(buf, declaredSubType) {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) {
+        return null;
+    }
+    if (declaredSubType === 'jpeg' && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        return 'jpg';
+    }
+    if (declaredSubType === 'png' && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+        return 'png';
+    }
+    if (declaredSubType === 'gif' && buf.slice(0, 4).toString('ascii') === 'GIF8') {
+        return 'gif';
+    }
+    if (declaredSubType === 'webp' && buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP') {
+        return 'webp';
+    }
+    return null;
+}
+
+app.post('/api/background/upload', (req, res) => {
+    const dataUrl = req.body && typeof req.body.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const match = dataUrl.match(/^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) {
+        return res.status(400).json({ error: 'Unsupported image format. Please choose a JPG, PNG, WebP, or GIF image.' });
+    }
+    const declaredSubType = match[1].toLowerCase();
+    const rawBase64 = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(rawBase64, 'base64');
+    const MAX_BYTES = 8 * 1024 * 1024;
+    if (buffer.length === 0 || buffer.length > MAX_BYTES) {
+        return res.status(400).json({ error: 'Image must be smaller than 8 MB.' });
+    }
+    const ext = detectImageSignature(buffer, declaredSubType);
+    if (!ext) {
+        return res.status(400).json({ error: 'Invalid image file data.' });
+    }
+
+    const fileName = `custom-${crypto.randomBytes(8).toString('hex')}.${ext}`;
+    const destPath = path.resolve(backgroundsDir, fileName);
+    if (!destPath.startsWith(backgroundsDir + path.sep)) {
+        return res.status(400).json({ error: 'Invalid destination path.' });
+    }
+
+    try {
+        for (const existing of fs.readdirSync(backgroundsDir)) {
+            if (existing.startsWith('custom-')) {
+                const oldPath = path.resolve(backgroundsDir, existing);
+                if (oldPath.startsWith(backgroundsDir + path.sep)) {
+                    fs.unlinkSync(oldPath);
+                }
+            }
+        }
+        fs.writeFileSync(destPath, buffer);
+        return res.json({ ok: true, url: `/backgrounds/${fileName}` });
+    } catch (err) {
+        return res.status(500).json({ error: 'Failed to store uploaded background image.' });
+    }
+});
 
 //---------------------------------------------------------
 // API Routes: Feed Fetching, Parsing, Scouting & Favicons
@@ -476,6 +897,85 @@ app.post('/api/feed/health', async (req, res) => {
     }
 });
 
+app.post('/api/favicons/check', (req, res) => {
+    const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls : [];
+    const missing = [];
+    for (const rawUrl of urls) {
+        if (typeof rawUrl !== 'string' || !rawUrl.startsWith('/favicons/')) {
+            continue;
+        }
+        const cleanName = path.basename(rawUrl.split('?')[0]);
+        if (!cleanName || !fs.existsSync(path.join(faviconsDir, cleanName))) {
+            missing.push(rawUrl);
+        }
+    }
+    res.json({ missing });
+});
+
+app.post('/api/favicon/custom', async (req, res) => {
+    const { feedUrl, dataUrl, imageUrl } = req.body || {};
+    const IMAGE_ACCEPT = 'image/avif,image/webp,image/png,image/svg+xml,image/x-icon,image/*,*/*;q=0.8';
+    try {
+        let iconResult = null;
+        if (dataUrl && typeof dataUrl === 'string') {
+            const match = dataUrl.trim().match(/^data:(image\/[a-z0-9.+-]+)((?:;[^,]*)*),(.*)$/i);
+            if (!match) {
+                return res.status(400).json({ error: 'Unsupported image format.' });
+            }
+            const isBase64 = /(?:^|;)base64(?:$|;)/i.test(match[2] || '');
+            const payload = match[3] || '';
+            const buf = isBase64
+                ? Buffer.from(payload, 'base64')
+                : Buffer.from(decodeURIComponent(payload), 'utf8');
+            if (!buf || buf.length === 0 || buf.length > 1024 * 1024) {
+                return res.status(400).json({ error: 'Icon must be smaller than 1 MB.' });
+            }
+            const imageType = discoverImageType(buf);
+            if (!imageType) {
+                return res.status(400).json({ error: 'File is not a supported icon image.' });
+            }
+            iconResult = { buf, imageType };
+        } else if (imageUrl && typeof imageUrl === 'string') {
+            const trimmed = imageUrl.trim();
+            const parsed = new URL(trimmed);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                return res.status(400).json({ error: 'Enter a valid http:// or https:// image URL.' });
+            }
+            const buf = await fetchUrlBuffer(parsed.href, 8000, IMAGE_ACCEPT);
+            if (!buf || buf.length > 1024 * 1024) {
+                return res.status(400).json({ error: 'Remote icon is too large or empty.' });
+            }
+            const imageType = discoverImageType(buf);
+            if (!imageType) {
+                return res.status(400).json({ error: 'URL did not return a valid image (PNG, ICO, SVG, JPG, GIF, or WebP).' });
+            }
+            iconResult = { buf, imageType };
+        } else {
+            return res.status(400).json({ error: 'Provide an image file or URL.' });
+        }
+
+        const key = 'custom:' + String(feedUrl || Date.now());
+        const hashBase = 'custom_' + crypto.createHash('md5').update(key).digest('hex');
+        const filename = hashBase + '.' + iconResult.imageType;
+        const filePath = path.join(faviconsDir, filename);
+
+        for (const ext of ['ico', 'png', 'gif', 'jpg', 'webp', 'svg']) {
+            if (ext !== iconResult.imageType) {
+                const oldPath = path.join(faviconsDir, hashBase + '.' + ext);
+                if (fs.existsSync(oldPath)) {
+                    try { fs.unlinkSync(oldPath); } catch (e) {}
+                }
+            }
+        }
+
+        fs.writeFileSync(filePath, iconResult.buf);
+        const contentHash = crypto.createHash('md5').update(iconResult.buf).digest('hex').slice(0, 6);
+        res.json({ faviconUrl: '/favicons/' + filename + '?v=' + contentHash });
+    } catch (err) {
+        res.status(400).json({ error: (err && err.message) || 'Could not load custom favicon.' });
+    }
+});
+
 app.post('/api/favicon', async (req, res) => {
     const { siteUrl, feedUrl } = req.body || {};
     const targetUrl = siteUrl || feedUrl;
@@ -483,19 +983,27 @@ app.post('/api/favicon', async (req, res) => {
         return res.json({ faviconUrl: null });
     }
 
-    let hostname = '';
     try {
         const parsed = new URL(targetUrl);
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
             return res.json({ faviconUrl: null });
         }
-        hostname = parsed.hostname;
     } catch (e) {
         return res.json({ faviconUrl: null });
     }
 
+    const IMAGE_ACCEPT = 'image/avif,image/webp,image/png,image/svg+xml,image/x-icon,image/*,*/*;q=0.8';
+    const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+
     async function tryGetIcon(iconUrl) {
-        const buf = await fetchUrlBuffer(iconUrl, 8000);
+        if (String(iconUrl).startsWith('data:image/')) {
+            const decoded = decodeDataImageUri(iconUrl);
+            if (!decoded) {
+                throw new Error('Invalid data image URI');
+            }
+            return decoded;
+        }
+        const buf = await fetchUrlBuffer(iconUrl, 7000, IMAGE_ACCEPT);
         const imageType = discoverImageType(buf);
         if (!imageType) {
             throw new Error('Not an image');
@@ -505,25 +1013,37 @@ app.post('/api/favicon', async (req, res) => {
 
     try {
         let iconResult = null;
+        const hostEntries = getFaviconHostCandidates(siteUrl, feedUrl);
 
-        // Prefer DuckDuckGo favicon service first
-        if (hostname) {
+        // Tier 1: Direct HTML <link rel="icon" / "apple-touch-icon"> discovery on publication pages
+        const pageUrls = [];
+        const seenPages = new Set();
+        if (siteUrl && !String(siteUrl).startsWith('sample://')) {
             try {
-                const ddgUrl = 'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(hostname) + '.ico';
-                iconResult = await tryGetIcon(ddgUrl);
-            } catch (e) {
-                iconResult = null;
+                const su = new URL(siteUrl);
+                if (!GENERIC_FEED_HOSTS.has(su.hostname.toLowerCase())) {
+                    seenPages.add(su.href);
+                    pageUrls.push(su.href);
+                }
+            } catch (e) {}
+        }
+        for (const entry of hostEntries) {
+            const homeUrl = entry.origin + '/';
+            if (!seenPages.has(homeUrl)) {
+                seenPages.add(homeUrl);
+                pageUrls.push(homeUrl);
             }
         }
 
-        // Fallback to HTML <link rel="icon"> and /favicon.ico on the site
-        if (!iconResult && siteUrl && !String(siteUrl).startsWith('sample://')) {
+        for (const pageUrl of pageUrls.slice(0, 2)) {
+            if (iconResult) { break; }
             try {
-                const siteBuf = await fetchUrlBuffer(siteUrl, 10000);
-                const htmlFaviconUrl = findFaviconInHtml(siteUrl, siteBuf.toString('utf8'));
-                if (htmlFaviconUrl) {
+                const siteBuf = await fetchUrlBuffer(pageUrl, 7500, HTML_ACCEPT);
+                const candidates = findFaviconCandidatesInHtml(pageUrl, siteBuf.toString('utf8'));
+                for (const candidateUrl of candidates.slice(0, 5)) {
                     try {
-                        iconResult = await tryGetIcon(htmlFaviconUrl);
+                        iconResult = await tryGetIcon(candidateUrl);
+                        if (iconResult) { break; }
                     } catch (e) {
                         iconResult = null;
                     }
@@ -533,14 +1053,70 @@ app.post('/api/favicon', async (req, res) => {
             }
         }
 
-        if (!iconResult && hostname) {
+        // Tier 2: Direct /favicon.ico on publication origins
+        if (!iconResult) {
+            for (const entry of hostEntries.slice(0, 2)) {
+                try {
+                    const originIco = new URL('/favicon.ico', entry.origin).href;
+                    iconResult = await tryGetIcon(originIco);
+                    if (iconResult) { break; }
+                } catch (e) {
+                    iconResult = null;
+                }
+            }
+        }
+
+        // Tier 3: Feed XML declared <icon>, <logo>, or <image><url>
+        if (!iconResult && feedUrl && !String(feedUrl).startsWith('sample://')) {
             try {
-                const baseSite = siteUrl || ('https://' + hostname);
-                const originIco = new URL('/favicon.ico', baseSite).href;
-                iconResult = await tryGetIcon(originIco);
+                const feedBuf = await fetchUrlBuffer(feedUrl, 7500);
+                const feedIcons = findFeedIconUrlsInXml(feedUrl, feedBuf.toString('utf8'));
+                for (const fiUrl of feedIcons.slice(0, 3)) {
+                    try {
+                        iconResult = await tryGetIcon(fiUrl);
+                        if (iconResult) { break; }
+                    } catch (e) {
+                        iconResult = null;
+                    }
+                }
             } catch (e) {
                 iconResult = null;
             }
+        }
+
+        // Tier 4: Google S2 (64px) & DuckDuckGo fallback (handles Cloudflare-blocked sites)
+        let fallbackGenericIcon = null;
+        if (!iconResult) {
+            for (const entry of hostEntries) {
+                if (iconResult) { break; }
+                try {
+                    const s2Url = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(entry.host) + '&sz=64';
+                    const s2Res = await tryGetIcon(s2Url);
+                    const dims = getPngDimensions(s2Res.buf);
+                    if (dims && dims.width <= 16 && dims.height <= 16) {
+                        if (!fallbackGenericIcon) {
+                            fallbackGenericIcon = s2Res;
+                        }
+                    } else {
+                        iconResult = s2Res;
+                        break;
+                    }
+                } catch (e) {
+                    // try next
+                }
+
+                try {
+                    const ddgUrl = 'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(entry.host) + '.ico';
+                    iconResult = await tryGetIcon(ddgUrl);
+                    if (iconResult) { break; }
+                } catch (e) {
+                    iconResult = null;
+                }
+            }
+        }
+
+        if (!iconResult && fallbackGenericIcon) {
+            iconResult = fallbackGenericIcon;
         }
 
         if (!iconResult) {
@@ -548,10 +1124,23 @@ app.post('/api/favicon', async (req, res) => {
         }
 
         const key = feedUrl || targetUrl;
-        const filename = crypto.createHash('md5').update(key).digest('hex') + '.' + iconResult.imageType;
+        const hashBase = crypto.createHash('md5').update(key).digest('hex');
+        const filename = hashBase + '.' + iconResult.imageType;
         const filePath = path.join(faviconsDir, filename);
+
+        // Remove stale files for the same feed with a different extension
+        for (const ext of ['ico', 'png', 'gif', 'jpg', 'webp', 'svg']) {
+            if (ext !== iconResult.imageType) {
+                const oldPath = path.join(faviconsDir, hashBase + '.' + ext);
+                if (fs.existsSync(oldPath)) {
+                    try { fs.unlinkSync(oldPath); } catch (e) {}
+                }
+            }
+        }
+
         fs.writeFileSync(filePath, iconResult.buf);
-        res.json({ faviconUrl: '/favicons/' + filename });
+        const contentHash = crypto.createHash('md5').update(iconResult.buf).digest('hex').slice(0, 6);
+        res.json({ faviconUrl: '/favicons/' + filename + '?v=' + contentHash });
     } catch (err) {
         res.json({ faviconUrl: null });
     }
@@ -710,7 +1299,7 @@ async function resolveArticleContentForEntry(incoming, entryContentMode) {
 }
 
 app.post('/api/articles/digest', async (req, res) => {
-    const { feedUrl, articles, maxEntries, entryContentMode } = req.body || {};
+    const { feedUrl, articles, maxEntries, entryContentMode, excludePinnedFromCap } = req.body || {};
     if (!feedUrl || !Array.isArray(articles) || articles.length === 0) {
         return res.status(400).json({ error: 'No articles to digest' });
     }
@@ -764,9 +1353,13 @@ app.post('/api/articles/digest', async (req, res) => {
         await Promise.all(workers);
     }
 
+    const digestBaseNow = Date.now();
+    let addedOffset = 0;
+
     for (const incoming of incomingList) {
         const guid = getGuid(incoming);
         const existing = existingActiveByGuid.get(guid);
+        const incomingAuthor = incoming.author ? String(incoming.author).trim().slice(0, 200) : '';
 
         if (existing) {
             handledGuids.add(guid);
@@ -775,6 +1368,9 @@ app.post('/api/articles/digest', async (req, res) => {
                 existing.content = incoming.description || '';
             } else if (existing.title !== incoming.title) {
                 existing.title = incoming.title;
+            }
+            if (!existing.author && incomingAuthor) {
+                existing.author = incomingAuthor;
             }
         } else {
             const pubTime = incoming.pubDate ? new Date(incoming.pubDate).getTime() : Date.now();
@@ -787,11 +1383,14 @@ app.post('/api/articles/digest', async (req, res) => {
                 link: incoming.link,
                 guid: guid,
                 title: incoming.title,
+                author: incomingAuthor,
                 content: contentHtml,
                 pubTime: Number.isFinite(pubTime) ? pubTime : Date.now(),
+                addedAt: digestBaseNow + addedOffset,
                 isRead: false,
                 isAbandoned: false
             };
+            addedOffset += 1;
 
             if (Array.isArray(incoming.enclosures) && incoming.enclosures.length > 0) {
                 const enclosures = [];
@@ -816,35 +1415,50 @@ app.post('/api/articles/digest', async (req, res) => {
     }
 
     if (cap !== null) {
-        pruneArticlesForFeed(feedUrl, cap);
+        pruneArticlesForFeed(feedUrl, cap, {
+            excludePinnedFromCap: Boolean(excludePinnedFromCap)
+        });
     }
 
     scheduleSave();
     res.json({ ok: true });
 });
 
-function pruneArticlesForFeed(feedUrl, cap) {
+function pruneArticlesForFeed(feedUrl, cap, options) {
     if (!feedUrl || typeof cap !== 'number' || !Number.isFinite(cap) || cap < 1) {
         return 0;
     }
+    const excludePinnedFromCap = Boolean(options && options.excludePinnedFromCap);
     const clampedCap = Math.min(1000, Math.floor(cap));
     const activeFeedDocs = store.articles
         .filter((doc) => doc.feedUrl === feedUrl && !doc.isDeleted)
         .sort((a, b) => (b.pubTime || 0) - (a.pubTime || 0));
 
-    if (activeFeedDocs.length <= clampedCap) {
-        return 0;
-    }
-    let remaining = activeFeedDocs.length;
+    const isPinned = (doc) => Boolean(doc.isSaved) || (Array.isArray(doc.tags) && doc.tags.length > 0);
     const dropIds = new Set();
-    for (let i = activeFeedDocs.length - 1; i >= 0 && remaining > clampedCap; i -= 1) {
-        const doc = activeFeedDocs[i];
-        const isPinned = Boolean(doc.isSaved) || (Array.isArray(doc.tags) && doc.tags.length > 0);
-        if (!isPinned) {
-            dropIds.add(doc._id);
-            remaining -= 1;
+
+    if (excludePinnedFromCap) {
+        const unpinnedDocs = activeFeedDocs.filter((doc) => !isPinned(doc));
+        if (unpinnedDocs.length <= clampedCap) {
+            return 0;
+        }
+        for (let i = clampedCap; i < unpinnedDocs.length; i += 1) {
+            dropIds.add(unpinnedDocs[i]._id);
+        }
+    } else {
+        if (activeFeedDocs.length <= clampedCap) {
+            return 0;
+        }
+        let remaining = activeFeedDocs.length;
+        for (let i = activeFeedDocs.length - 1; i >= 0 && remaining > clampedCap; i -= 1) {
+            const doc = activeFeedDocs[i];
+            if (!isPinned(doc)) {
+                dropIds.add(doc._id);
+                remaining -= 1;
+            }
         }
     }
+
     if (dropIds.size > 0) {
         store.articles = store.articles.filter((doc) => !dropIds.has(doc._id));
     }
@@ -912,9 +1526,39 @@ app.post('/api/articles/query', (req, res) => {
     });
 
     if (onlyDeleted) {
-        docs.sort((a, b) => (b.deletedAt || b.pubTime) - (a.deletedAt || a.pubTime));
+        docs.sort((a, b) => (b.deletedAt || b.pubTime || 0) - (a.deletedAt || a.pubTime || 0));
     } else {
-        docs.sort((a, b) => b.pubTime - a.pubTime);
+        const sortBy = (opts.sortBy === 'added' || opts.sortBy === 'author' || opts.sortBy === 'subject') ? opts.sortBy : 'published';
+        const dir = opts.sortDir === 'asc' ? 1 : -1;
+        const feedTitles = (opts.feedTitles && typeof opts.feedTitles === 'object') ? opts.feedTitles : {};
+        docs.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'added') {
+                const ta = Number(a.addedAt) || Number(a.pubTime) || 0;
+                const tb = Number(b.addedAt) || Number(b.pubTime) || 0;
+                cmp = ta - tb;
+            } else if (sortBy === 'author') {
+                const authA = String(a.author || feedTitles[a.feedUrl] || a.feedUrl || '').trim();
+                const authB = String(b.author || feedTitles[b.feedUrl] || b.feedUrl || '').trim();
+                cmp = authA.localeCompare(authB, undefined, { sensitivity: 'base', numeric: true });
+            } else if (sortBy === 'subject') {
+                const subjA = String(a.title || '').trim();
+                const subjB = String(b.title || '').trim();
+                cmp = subjA.localeCompare(subjB, undefined, { sensitivity: 'base', numeric: true });
+            } else {
+                const pa = Number(a.pubTime) || 0;
+                const pb = Number(b.pubTime) || 0;
+                cmp = pa - pb;
+            }
+            if (cmp !== 0) {
+                return cmp * dir;
+            }
+            const fallback = (Number(a.pubTime) || 0) - (Number(b.pubTime) || 0);
+            if (fallback !== 0) {
+                return fallback * dir;
+            }
+            return String(a._id || '').localeCompare(String(b._id || ''));
+        });
     }
 
     const sliceFrom = typeof from === 'number' ? from : 0;
@@ -1192,8 +1836,27 @@ app.get('/api/articles/detailed-stats', (req, res) => {
     });
 });
 
+function enforceDeletedArticlesLimit(maxCount) {
+    if (typeof maxCount !== 'number' || !Number.isFinite(maxCount) || maxCount < 1) {
+        return 0;
+    }
+    const clamped = Math.min(10000, Math.floor(maxCount));
+    const deletedDocs = store.articles
+        .filter((doc) => Boolean(doc.isDeleted))
+        .sort((a, b) => (b.deletedAt || b.pubTime || 0) - (a.deletedAt || a.pubTime || 0));
+    if (deletedDocs.length <= clamped) {
+        return 0;
+    }
+    const dropIds = new Set();
+    for (let i = clamped; i < deletedDocs.length; i += 1) {
+        dropIds.add(deletedDocs[i]._id);
+    }
+    store.articles = store.articles.filter((doc) => !dropIds.has(doc._id));
+    return dropIds.size;
+}
+
 app.post('/api/articles/delete', (req, res) => {
-    const { guid, isDeleted } = req.body || {};
+    const { guid, isDeleted, maxDeletedArticles } = req.body || {};
     const deletedFlag = isDeleted !== false;
     let updated = null;
     for (const doc of store.articles) {
@@ -1203,8 +1866,12 @@ app.post('/api/articles/delete', (req, res) => {
             updated = doc;
         }
     }
+    let trimmedCount = 0;
+    if (deletedFlag && typeof maxDeletedArticles === 'number') {
+        trimmedCount = enforceDeletedArticlesLimit(maxDeletedArticles);
+    }
     scheduleSave();
-    res.json({ ok: true, article: updated });
+    res.json({ ok: true, article: updated, trimmedCount });
 });
 
 app.post('/api/articles/delete-forever', (req, res) => {
@@ -1224,9 +1891,19 @@ app.post('/api/articles/empty-trash', (req, res) => {
     res.json({ ok: true, numRemoved });
 });
 
+app.post('/api/articles/enforce-trash-limit', (req, res) => {
+    const maxDeletedArticles = req.body ? req.body.maxDeletedArticles : null;
+    const numRemoved = enforceDeletedArticlesLimit(maxDeletedArticles);
+    if (numRemoved > 0) {
+        scheduleSave();
+    }
+    res.json({ ok: true, numRemoved });
+});
+
 app.post('/api/articles/clean', (req, res) => {
     const feedUrls = Array.isArray(req.body && req.body.feedUrls) ? req.body.feedUrls : [];
     const olderThanTime = (req.body && typeof req.body.olderThanTime === 'number') ? req.body.olderThanTime : null;
+    const maxDeletedArticles = req.body ? req.body.maxDeletedArticles : null;
     const urlSet = new Set(feedUrls);
     const now = Date.now();
     let cleanedCount = 0;
@@ -1239,10 +1916,14 @@ app.post('/api/articles/clean', (req, res) => {
             }
         }
     }
-    if (cleanedCount > 0) {
+    let trimmedCount = 0;
+    if (cleanedCount > 0 && typeof maxDeletedArticles === 'number') {
+        trimmedCount = enforceDeletedArticlesLimit(maxDeletedArticles);
+    }
+    if (cleanedCount > 0 || trimmedCount > 0) {
         scheduleSave();
     }
-    res.json({ ok: true, cleanedCount });
+    res.json({ ok: true, cleanedCount, trimmedCount });
 });
 
 app.post('/api/articles/mark-all-read', (req, res) => {
@@ -1305,11 +1986,13 @@ app.post('/api/articles/remove-for-feed', (req, res) => {
 });
 
 app.post('/api/articles/prune', (req, res) => {
-    const { feedUrl, maxEntries } = req.body || {};
+    const { feedUrl, maxEntries, excludePinnedFromCap } = req.body || {};
     if (!feedUrl || typeof maxEntries !== 'number') {
         return res.status(400).json({ error: 'feedUrl and maxEntries required' });
     }
-    const prunedCount = pruneArticlesForFeed(feedUrl, maxEntries);
+    const prunedCount = pruneArticlesForFeed(feedUrl, maxEntries, {
+        excludePinnedFromCap: Boolean(excludePinnedFromCap)
+    });
     if (prunedCount > 0) {
         scheduleSave();
     }
@@ -1406,8 +2089,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://apogeereview.example.org/quiet-band',
             guid: 'sample-apogee-1',
             title: 'Listening to the Quiet Band: How High-Desert Arrays Still Track Deep-Space Signals',
+            author: 'Elena Vance',
             content: '<p>Seven decades after the first orbital radio beep crossed the night sky, modern interferometers trade brute transmitter power for mathematical patience and cold aluminum.</p><p>Across arid plateaus far from terrestrial interference, cryogenic receivers listen at microkelvin thresholds for whispers emitted billions of kilometers away. Every pulse is timestamped by hydrogen masers and correlated across continents.</p><blockquote>Patience in signal processing means waiting longer so noise cancels itself out while the carrier quietly emerges.</blockquote><p>What remains remarkable is how much of this instrumentation still relies on deterministic timing buses and carefully shielded analog front-ends.</p>',
             pubTime: now - 2 * hour,
+            addedAt: now - 10 * 60 * 1000,
             isRead: false,
             isAbandoned: false,
             isSaved: true,
@@ -1421,8 +2106,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://colophongrid.example.org/optical-sizing',
             guid: 'sample-colophon-1',
             title: 'Optical Sizing and the Return of Honest Reading Measures on the Web',
+            author: 'Marcus Lind',
             content: '<p>Why letterpress punchcutters never scaled a single outline from footnote to headline—and how variable axes bring optical discipline back to long-form digital reading.</p><p>When a reader sits with a twelve-minute essay, line measure, vertical rhythm, and contrast ratio determine fatigue far earlier than decorative chrome ever could.</p>',
             pubTime: now - 4 * hour,
+            addedAt: now - 25 * 60 * 1000,
             isRead: false,
             isAbandoned: false,
             isSaved: false,
@@ -1434,8 +2121,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://quietsystems.example.org/local-first-reading',
             guid: 'sample-quiet-1',
             title: 'Local-First Readers and the Quiet Economics of Small Servers',
+            author: 'Clara Sato',
             content: '<p>Moving reading state, search indexes, and bookmarks closer to the reader shrinks server complexity while making every keyboard shortcut instantaneous.</p><p>By treating OPML subscriptions and Markdown digests as plain portable files, users retain full custody of their reading archive across decades.</p>',
             pubTime: now - 6 * hour,
+            addedAt: now - 45 * 60 * 1000,
             isRead: false,
             isAbandoned: false,
             isSaved: true,
@@ -1449,8 +2138,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://formwerk.example.org/single-purpose-instruments',
             guid: 'sample-formwerk-1',
             title: 'One Vermilion Dial: Designing Single-Purpose Instruments After a Decade of Glass',
+            author: 'Henrik Meyer',
             content: '<p>Why industrial studios are returning to knurled aluminum, physical detents, and focused task tools that never beg for attention.</p><p>A clear boundary between navigation and reading lets the eye settle immediately on what matters.</p>',
             pubTime: now - 9 * hour,
+            addedAt: now - 70 * 60 * 1000,
             isRead: false,
             isAbandoned: false,
             isSaved: false,
@@ -1462,8 +2153,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://highlatitude.example.org/polar-observatory',
             guid: 'sample-highlat-1',
             title: 'Winter Calibration Logs from the 78th Parallel Observatory',
+            author: 'Nadia Lindqvist',
             content: '<p>Field engineers document three months of auroral radio backscatter measurements during polar night, relying on low-power serial telemetry and local disk buffers.</p>',
             pubTime: now - 27 * hour,
+            addedAt: now - 110 * 60 * 1000,
             isRead: true,
             isAbandoned: false,
             isSaved: false,
@@ -1475,8 +2168,10 @@ app.post('/api/workspace/seed-sample', (req, res) => {
             link: 'https://bytewise.example.org/portable-archives',
             guid: 'sample-bytewise-1',
             title: 'Why Plain XML and Markdown Outlive Every Cloud Reader',
+            author: 'Tomas Novak',
             content: '<p>Formats built from human-readable text survive platform shifts effortlessly. Ten years later, an OPML outline from 2013 still imports cleanly.</p>',
             pubTime: now - 36 * hour,
+            addedAt: now - 160 * 60 * 1000,
             isRead: false,
             isAbandoned: false,
             isSaved: true,

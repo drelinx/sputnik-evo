@@ -1,6 +1,6 @@
 'use strict';
 
-function ReadCtrl($scope, $window, feedsService, articlesService, downloadService, config, net, feedParser) {
+function ReadCtrl($scope, $window, feedsService, articlesService, downloadService, config, net, feedParser, faviconsService) {
     
     var Q = require('q');
     var scout = require('./helpers/feedScout');
@@ -19,6 +19,9 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
     $scope.showTypographyMenu = false;
     $scope.showTimeMenu = false;
     $scope.showTagMenu = false;
+    $scope.showSortMenu = false;
+    $scope.articleSortBy = config.articleSortBy || 'published';
+    $scope.articleSortDir = config.articleSortDir || 'desc';
     $scope.selectedArticle = null;
     $scope.detailOpenInListMode = false;
     $scope.showNoteEditor = false;
@@ -181,6 +184,15 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         }
         if ($scope.searchQuery && $scope.searchQuery.trim() !== '') {
             options.search = $scope.searchQuery.trim();
+        }
+        options.sortBy = $scope.articleSortBy || 'published';
+        options.sortDir = $scope.articleSortDir || 'desc';
+        if (options.sortBy === 'author') {
+            var feedTitles = {};
+            feedsService.feeds.forEach(function (f) {
+                feedTitles[f.url] = f.title || f.url;
+            });
+            options.feedTitles = feedTitles;
         }
         
         articlesService.getArticles(feedUrls, from, to, options)
@@ -456,6 +468,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.contextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTagMenu = false;
+        $scope.showSortMenu = false;
         $scope.showTimeMenu = !$scope.showTimeMenu;
     };
     
@@ -466,6 +479,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.contextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
+        $scope.showSortMenu = false;
         $scope.showTagMenu = !$scope.showTagMenu;
     };
     
@@ -473,6 +487,37 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.selectedTag = tag || null;
         $scope.showTagMenu = false;
         $scope.onTagSelected();
+    };
+    
+    $scope.toggleSortMenu = function (evt) {
+        if (evt) {
+            evt.stopPropagation();
+        }
+        $scope.contextMenu = null;
+        $scope.showTypographyMenu = false;
+        $scope.showTimeMenu = false;
+        $scope.showTagMenu = false;
+        $scope.showSortMenu = !$scope.showSortMenu;
+    };
+    
+    $scope.selectArticleSort = function (field) {
+        $scope.articleSortBy = field || 'published';
+        config.articleSortBy = $scope.articleSortBy;
+        $scope.showSortMenu = false;
+        pageIndex = 0;
+        if ($scope.state !== 'noFeeds' && $scope.state !== 'refreshing') {
+            showArticles();
+        }
+    };
+    
+    $scope.selectArticleSortDir = function (dir) {
+        $scope.articleSortDir = (dir === 'asc') ? 'asc' : 'desc';
+        config.articleSortDir = $scope.articleSortDir;
+        $scope.showSortMenu = false;
+        pageIndex = 0;
+        if ($scope.state !== 'noFeeds' && $scope.state !== 'refreshing') {
+            showArticles();
+        }
     };
     
     $scope.setViewMode = function (mode) {
@@ -703,7 +748,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.showTagMenu = false;
         var winW = $window.innerWidth || 1000;
         var winH = $window.innerHeight || 700;
-        var x = Math.min(evt.clientX, winW - 210);
+        var x = Math.min(evt.clientX, winW - 140);
         var y = Math.min(evt.clientY, winH - 180);
         $scope.articleContextMenu = {
             article: art,
@@ -875,7 +920,6 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         { label: '72 hours', value: '4320' },
         { label: '1 week', value: '10080' },
         { label: '1 month', value: '43200' },
-        { label: 'manual refresh', value: '0' },
         { label: 'custom', value: 'custom' }
     ];
     
@@ -979,6 +1023,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
         $scope.showTagMenu = false;
+        $scope.showSortMenu = false;
         if (!target || target.type !== 'feed') {
             return;
         }
@@ -989,7 +1034,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         var isPresetMax = presetMaxValues.indexOf(String(currentMax)) !== -1;
         
         var currentInterval = (typeof target.updateIntervalMinutes === 'number') ? target.updateIntervalMinutes : 360;
-        var presetScheduleValues = ['60', '180', '360', '1440', '4320', '10080', '43200', '0'];
+        var presetScheduleValues = ['60', '180', '360', '1440', '4320', '10080', '43200'];
         var isPresetInterval = presetScheduleValues.indexOf(String(currentInterval)) !== -1;
         
         var cats = buildFeedPropsCategories();
@@ -1000,6 +1045,18 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
                 matchedCat = cats[i];
                 break;
             }
+        }
+        
+        var initFavMode = target.faviconMode || 'auto';
+        var initFavPreview = target.favicon || '';
+        if (initFavMode === 'generic') {
+            initFavPreview = faviconsService.GENERIC_GLOBE_URL;
+        } else if (initFavMode === 'nik') {
+            initFavPreview = faviconsService.NIK_ICON_URL;
+        } else if (initFavMode === 'none') {
+            initFavPreview = '';
+        } else if (initFavMode === 'custom') {
+            initFavPreview = target.customFavicon || target.favicon || '';
         }
         
         $scope.feedProps = {
@@ -1020,9 +1077,157 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             categories: cats,
             chosenCategory: matchedCat,
             newCategory: '',
+            faviconMode: initFavMode,
+            faviconUnderlay: target.faviconUnderlay || '',
+            faviconPreviewUrl: initFavPreview,
+            customFaviconSaved: target.customFavicon || (initFavMode === 'custom' ? initFavPreview : ''),
+            customFaviconUrlInput: '',
+            faviconBusy: false,
+            faviconNotice: '',
+            faviconError: '',
+            checkingPropsHealth: false,
             duplicateUrl: false,
             saving: false
         };
+    };
+    
+    $scope.checkPropsFeedHealth = function () {
+        var props = $scope.feedProps;
+        if (!props || !props.feed || props.checkingPropsHealth) { return; }
+        props.checkingPropsHealth = true;
+        feedsService.checkFeedHealth(props.feed).finally(function () {
+            if ($scope.feedProps === props) {
+                props.checkingPropsHealth = false;
+                safeApply();
+            }
+        });
+    };
+    
+    $scope.setPropsFaviconMode = function (action) {
+        var props = $scope.feedProps;
+        if (!props || props.faviconBusy) { return; }
+        props.faviconError = '';
+        props.faviconNotice = '';
+        
+        if (action === 'generic') {
+            props.faviconMode = 'generic';
+            props.faviconPreviewUrl = faviconsService.GENERIC_GLOBE_URL;
+            return;
+        }
+        if (action === 'nik') {
+            props.faviconMode = 'nik';
+            props.faviconPreviewUrl = faviconsService.NIK_ICON_URL;
+            return;
+        }
+        if (action === 'none') {
+            props.faviconMode = 'none';
+            props.faviconPreviewUrl = '';
+            return;
+        }
+        if (action === 'custom') {
+            props.faviconMode = 'custom';
+            if (props.customFaviconSaved) {
+                props.faviconPreviewUrl = props.customFaviconSaved;
+            }
+            return;
+        }
+        if (action === 'refetch') {
+            props.faviconMode = 'auto';
+            props.faviconBusy = true;
+            var siteUrl = props.determinedSiteUrl || props.feed.siteUrl || props.url;
+            var feedUrl = props.determinedFeedUrl || props.url;
+            faviconsService.refetchPreview(siteUrl, feedUrl).then(function (res) {
+                if ($scope.feedProps !== props) { return; }
+                props.faviconBusy = false;
+                props.faviconPreviewUrl = res.faviconUrl;
+                props.faviconNotice = res.found
+                    ? 'Fetched favicon from feed site.'
+                    : 'No site favicon found — using globe icon.';
+                safeApply();
+            });
+        }
+    };
+    
+    $scope.togglePropsFaviconUnderlay = function (color) {
+        var props = $scope.feedProps;
+        if (!props || props.faviconBusy) { return; }
+        if (color !== 'black' && color !== 'white') {
+            props.faviconUnderlay = '';
+            return;
+        }
+        props.faviconUnderlay = (props.faviconUnderlay === color) ? '' : color;
+    };
+    
+    $scope.applyPropsCustomFaviconUrl = function () {
+        var props = $scope.feedProps;
+        if (!props || props.faviconBusy) { return; }
+        var rawUrl = String(props.customFaviconUrlInput || '').trim();
+        props.faviconError = '';
+        props.faviconNotice = '';
+        if (!rawUrl) {
+            props.faviconError = 'Please enter an icon image URL.';
+            return;
+        }
+        props.faviconBusy = true;
+        faviconsService.saveCustomFavicon({
+            feedUrl: props.determinedFeedUrl || props.url,
+            imageUrl: rawUrl
+        }).then(function (savedUrl) {
+            if ($scope.feedProps !== props) { return; }
+            props.faviconBusy = false;
+            props.faviconMode = 'custom';
+            props.customFaviconSaved = savedUrl;
+            props.faviconPreviewUrl = savedUrl;
+            props.faviconNotice = 'Custom icon loaded.';
+            safeApply();
+        }, function (err) {
+            if ($scope.feedProps !== props) { return; }
+            props.faviconBusy = false;
+            props.faviconError = (err && err.message) || 'Could not load custom icon URL.';
+            safeApply();
+        });
+    };
+    
+    $scope.onPropsFaviconFileSelected = function (files) {
+        var props = $scope.feedProps;
+        if (!props || !files || !files.length) { return; }
+        var file = files[0];
+        props.faviconError = '';
+        props.faviconNotice = '';
+        if (file.size > 1024 * 1024) {
+            props.faviconError = 'Icon file must be smaller than 1 MB.';
+            safeApply();
+            return;
+        }
+        props.faviconBusy = true;
+        var reader = new FileReader();
+        reader.onload = function (evt) {
+            var dataUrl = evt && evt.target ? evt.target.result : '';
+            faviconsService.saveCustomFavicon({
+                feedUrl: props.determinedFeedUrl || props.url,
+                dataUrl: dataUrl
+            }).then(function (savedUrl) {
+                if ($scope.feedProps !== props) { return; }
+                props.faviconBusy = false;
+                props.faviconMode = 'custom';
+                props.customFaviconSaved = savedUrl;
+                props.faviconPreviewUrl = savedUrl;
+                props.faviconNotice = 'Uploaded "' + file.name + '".';
+                safeApply();
+            }, function (err) {
+                if ($scope.feedProps !== props) { return; }
+                props.faviconBusy = false;
+                props.faviconError = (err && err.message) || 'Could not upload custom icon.';
+                safeApply();
+            });
+        };
+        reader.onerror = function () {
+            if ($scope.feedProps !== props) { return; }
+            props.faviconBusy = false;
+            props.faviconError = 'Could not read selected file.';
+            safeApply();
+        };
+        reader.readAsDataURL(file);
     };
     
     $scope.closeFeedProperties = function () {
@@ -1162,6 +1367,27 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         feed.entryContentMode = props.entryContentChoice || 'feed';
         feed.updateIntervalMinutes = resolvedInterval;
         
+        var nextFavMode = props.faviconMode || 'auto';
+        if (nextFavMode === 'custom' && !props.customFaviconSaved) {
+            nextFavMode = feed.faviconMode || 'auto';
+        }
+        feed.faviconMode = nextFavMode;
+        feed.faviconUnderlay = (nextFavMode === 'none') ? '' : (props.faviconUnderlay || '');
+        if (nextFavMode === 'none') {
+            feed.favicon = undefined;
+        } else if (nextFavMode === 'generic') {
+            feed.favicon = faviconsService.GENERIC_GLOBE_URL;
+        } else if (nextFavMode === 'nik') {
+            feed.favicon = faviconsService.NIK_ICON_URL;
+        } else if (nextFavMode === 'custom') {
+            feed.customFavicon = props.customFaviconSaved;
+            feed.favicon = props.customFaviconSaved;
+        } else {
+            if (props.faviconPreviewUrl) {
+                feed.favicon = props.faviconPreviewUrl;
+            }
+        }
+        
         var nextCategory;
         if (props.chosenCategory && props.chosenCategory.value === '#addNewCategory#') {
             var newFolder = (props.newCategory || '').trim();
@@ -1279,6 +1505,10 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         safeApply();
     });
     
+    $scope.$on('feedHealthUpdated', function () {
+        safeApply();
+    });
+    
     $scope.$on('unreadArticlesRecounted', function () {
         safeApply();
     });
@@ -1291,6 +1521,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         var insideArticleMenu = false;
         var insideTimeMenu = false;
         var insideTagMenu = false;
+        var insideSortMenu = false;
         while (target) {
             if (target.classList) {
                 if (target.classList.contains('reading-prefs-popover') || target.classList.contains('js-typography-btn')) {
@@ -1307,6 +1538,9 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
                 if (target.classList.contains('js-tag-menu-wrap')) {
                     insideTagMenu = true;
                 }
+                if (target.classList.contains('js-sort-menu-wrap')) {
+                    insideSortMenu = true;
+                }
             }
             target = target.parentElement;
         }
@@ -1320,6 +1554,10 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         }
         if ($scope.showTagMenu && !insideTagMenu) {
             $scope.showTagMenu = false;
+            changed = true;
+        }
+        if ($scope.showSortMenu && !insideSortMenu) {
+            $scope.showSortMenu = false;
             changed = true;
         }
         if ($scope.contextMenu && !insideFolderMenu) {
@@ -1382,12 +1620,66 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         return tag === 'input' || tag === 'textarea' || tag === 'select';
     }
     
+    function isElementVisible(el) {
+        return Boolean(el && el.offsetParent !== null && el.clientHeight > 0);
+    }
+
+    function getActiveScrollContainer() {
+        var readerEl = document.querySelector('.js-reader-scroll');
+        var listEl = document.querySelector('.js-list-scroll');
+        if (isElementVisible(readerEl)) {
+            if (config.streamViewMode !== 'split' || (readerEl.scrollHeight > readerEl.clientHeight + 2)) {
+                return readerEl;
+            }
+            if (isElementVisible(listEl) && listEl.scrollHeight > listEl.clientHeight + 2) {
+                return listEl;
+            }
+            return readerEl;
+        }
+        if (isElementVisible(listEl)) {
+            return listEl;
+        }
+        return null;
+    }
+
+    function getScrollLineHeightPx(el) {
+        if (!el) { return 21; }
+        var sample = null;
+        if (el.classList.contains('js-reader-scroll')) {
+            sample = el.querySelector('.article__content p') || el.querySelector('.article__content') || el;
+        } else {
+            sample = el.querySelector('.split-card__excerpt') || el.querySelector('.headline-row') || el.querySelector('.magazine-card__excerpt') || el;
+        }
+        var cs = $window.getComputedStyle(sample);
+        var lh = parseFloat(cs && cs.lineHeight);
+        if (!isFinite(lh) || lh <= 0) {
+            var fs = parseFloat(cs && cs.fontSize);
+            lh = (isFinite(fs) && fs > 0) ? (fs * 1.55) : 21;
+        }
+        return lh;
+    }
+
     function scrollReaderBy(delta) {
-        var el = document.querySelector('.js-reader-scroll') || document.querySelector('.js-list-scroll');
+        var el = getActiveScrollContainer();
         if (el) {
             el.scrollTop += delta;
         }
     }
+
+    $scope.pageScroll = function (direction) {
+        var el = getActiveScrollContainer();
+        if (!el) { return; }
+        var lines = parseInt(config.scrollLinesPerJump, 10);
+        if (!isFinite(lines) || lines < 1) {
+            lines = 12;
+        }
+        var stepPx = Math.round(lines * getScrollLineHeightPx(el)) * (direction < 0 ? -1 : 1);
+        if (typeof el.scrollBy === 'function') {
+            el.scrollBy({ top: stepPx, behavior: 'smooth' });
+        } else {
+            el.scrollTop += stepPx;
+        }
+    };
     
     function findFirstVisibleArticle() {
         if (!presentedArticles || presentedArticles.length === 0) {
@@ -1478,12 +1770,13 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         if (event.keyCode === 27) { // Esc
             if (isTypingInField() && document.activeElement.classList.contains('js-search-input')) {
                 document.activeElement.blur();
-            } else if ($scope.contextMenu || $scope.articleContextMenu || $scope.showTypographyMenu || $scope.showTimeMenu || $scope.showTagMenu || $scope.detailOpenInListMode) {
+            } else if ($scope.contextMenu || $scope.articleContextMenu || $scope.showTypographyMenu || $scope.showTimeMenu || $scope.showTagMenu || $scope.showSortMenu || $scope.detailOpenInListMode) {
                 $scope.contextMenu = null;
                 $scope.articleContextMenu = null;
                 $scope.showTypographyMenu = false;
                 $scope.showTimeMenu = false;
                 $scope.showTagMenu = false;
+                $scope.showSortMenu = false;
                 if ($scope.detailOpenInListMode && config.streamViewMode !== 'split') {
                     $scope.detailOpenInListMode = false;
                     clearAutoMarkReadTimer();
@@ -1502,6 +1795,14 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             return;
         }
         switch (event.keyCode) {
+            case 33: // page up
+                $scope.pageScroll(-1);
+                event.preventDefault();
+                break;
+            case 34: // page down
+                $scope.pageScroll(1);
+                event.preventDefault();
+                break;
             case 38: // up
                 scrollReaderBy(-140);
                 event.preventDefault();

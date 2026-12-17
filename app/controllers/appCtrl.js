@@ -1,6 +1,6 @@
 'use strict';
 
-function AppCtrl($scope, $location, config, feedsService, articlesService, faviconsService, updateService, downloadService) {
+function AppCtrl($scope, $rootScope, $location, config, feedsService, articlesService, faviconsService, updateService, downloadService) {
     
     var os = require('os');
     var analytics = require('./helpers/analytics');
@@ -13,6 +13,222 @@ function AppCtrl($scope, $location, config, feedsService, articlesService, favic
     $scope.toggleUiDarkMode = function () {
         config.uiDarkMode = !config.uiDarkMode;
     };
+    
+    //-----------------------------------------------------
+    // App Backdrop & Peapix Image of the Day
+    //-----------------------------------------------------
+    
+    var BACKGROUND_PRESETS = [
+        {
+            id: 'paper-teal',
+            label: 'Paper & Teal',
+            themeHint: 'Paper',
+            url: '/src/assets/images/bg_paper_teal_1796913595053.jpg'
+        },
+        {
+            id: 'grayscale-mono',
+            label: 'Monochrome Ridge',
+            themeHint: 'Grayscale',
+            url: '/src/assets/images/bg_grayscale_mono_1796913595464.jpg'
+        },
+        {
+            id: 'sepia-parchment',
+            label: 'Autumn Valley',
+            themeHint: 'Sepia & Cappuccino',
+            url: '/src/assets/images/bg_sepia_nature_1797276369419.jpg'
+        },
+        {
+            id: 'mint-botanical',
+            label: 'Misty Emerald',
+            themeHint: 'Mint Fresh & Phosphor',
+            url: '/src/assets/images/bg_mint_botanical_1796913596636.jpg'
+        },
+        {
+            id: 'cherry-twilight',
+            label: 'Cherry Dusk',
+            themeHint: 'Cherry Bloom & Redshift',
+            url: '/src/assets/images/bg_cherry_twilight_1796913596893.jpg'
+        },
+        {
+            id: 'blue-ocean',
+            label: 'Ocean Horizon',
+            themeHint: 'Blue Cooler, Midnight & Terminal',
+            url: '/src/assets/images/bg_ocean_horizon_blue_1797530003279.jpg'
+        },
+        {
+            id: 'golden-dunes',
+            label: 'Amber Dunes',
+            themeHint: 'Orange Display',
+            url: '/src/assets/images/bg_golden_dunes_1797285080352.jpg'
+        },
+        {
+            id: 'aurora-pine',
+            label: 'Aurora Pines',
+            themeHint: 'Midnight & Green Phosphor',
+            url: '/src/assets/images/bg_calm_aurora_1797352068492.jpg'
+        },
+        {
+            id: 'indigo-fjord',
+            label: 'Indigo Fjord',
+            themeHint: 'Blue Terminal & Midnight',
+            url: '/src/assets/images/bg_indigo_fjord_1797285082660.jpg'
+        },
+        {
+            id: 'terracotta-lake',
+            label: 'Twilight Lake',
+            themeHint: 'Redshift & Cappuccino',
+            url: '/src/assets/images/bg_terracotta_lake_1797285083105.jpg'
+        }
+    ];
+    
+    $rootScope.backgroundPresets = BACKGROUND_PRESETS;
+    $scope.backgroundPresets = BACKGROUND_PRESETS;
+    
+    function getLocalTodayStr() {
+        var now = new Date();
+        var y = now.getFullYear();
+        var m = String(now.getMonth() + 1);
+        var d = String(now.getDate());
+        if (m.length < 2) m = '0' + m;
+        if (d.length < 2) d = '0' + d;
+        return y + '-' + m + '-' + d;
+    }
+    
+    function isSafeBackdropUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') {
+            return false;
+        }
+        var trimmed = rawUrl.trim();
+        if (!trimmed || /[\r\n"'()<>]/.test(trimmed)) {
+            return false;
+        }
+        if (trimmed.indexOf('visual/images/') === 0 ||
+            trimmed.indexOf('/src/assets/images/') === 0 ||
+            trimmed.indexOf('/backgrounds/') === 0) {
+            return true;
+        }
+        try {
+            var parsed = new URL(trimmed);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        } catch (e) {
+            return false;
+        }
+    }
+    $rootScope.isSafeBackdropUrl = isSafeBackdropUrl;
+    
+    var peapixInFlight = null;
+    $rootScope.refreshPeapixBackground = function (force) {
+        var country = config.backgroundPeapixCountry || 'us';
+        var today = getLocalTodayStr();
+        var stored = config.backgroundPeapix;
+        if (!force && stored && stored.id && stored.fullUrl && stored.country === country && (stored.fetchedDate === today || stored.date === today)) {
+            updateAppBackdrop();
+            return Promise.resolve(stored);
+        }
+        if (peapixInFlight && !force) {
+            return peapixInFlight;
+        }
+        var query = '/api/background/peapix?country=' + encodeURIComponent(country) +
+            '&date=' + encodeURIComponent(today) +
+            (force ? '&force=1' : '');
+        peapixInFlight = fetch(query)
+        .then(function (resp) {
+            return resp.json().then(function (data) {
+                if (!resp.ok || (data && data.error)) {
+                    throw new Error((data && data.error) || 'Failed to load Peapix Image of the Day');
+                }
+                return data;
+            });
+        })
+        .then(function (data) {
+            var entry = {
+                id: String(data.id || ''),
+                date: String(data.date || today),
+                fetchedDate: today,
+                country: String(data.country || country),
+                title: String(data.title || ''),
+                copyright: String(data.copyright || ''),
+                fullUrl: String(data.fullUrl || ''),
+                thumbUrl: String(data.thumbUrl || data.fullUrl || ''),
+                pageUrl: String(data.pageUrl || '')
+            };
+            config.backgroundPeapix = entry;
+            updateAppBackdrop();
+            safeApply();
+            peapixInFlight = null;
+            return entry;
+        })
+        .catch(function (err) {
+            peapixInFlight = null;
+            throw err;
+        });
+        return peapixInFlight;
+    };
+    
+    function resolveActiveBackdropUrl() {
+        var mode = config.backgroundMode || 'default';
+        if (mode === 'preset') {
+            var presetId = config.backgroundPresetId || 'paper-teal';
+            for (var i = 0; i < BACKGROUND_PRESETS.length; i += 1) {
+                if (BACKGROUND_PRESETS[i].id === presetId) {
+                    return BACKGROUND_PRESETS[i].url;
+                }
+            }
+            return BACKGROUND_PRESETS[0].url;
+        }
+        if (mode === 'custom') {
+            if (isSafeBackdropUrl(config.backgroundCustomUrl)) {
+                return config.backgroundCustomUrl.trim();
+            }
+            return 'visual/images/bg.jpg';
+        }
+        if (mode === 'peapix') {
+            var stored = config.backgroundPeapix;
+            var today = getLocalTodayStr();
+            var country = config.backgroundPeapixCountry || 'us';
+            if (!stored || !stored.id || !stored.fullUrl || stored.country !== country || (stored.fetchedDate !== today && stored.date !== today)) {
+                $rootScope.refreshPeapixBackground(false).catch(function () {});
+            }
+            if (stored && isSafeBackdropUrl(stored.fullUrl)) {
+                return stored.fullUrl;
+            }
+            return 'visual/images/bg.jpg';
+        }
+        return 'visual/images/bg.jpg';
+    }
+    
+    function updateAppBackdrop() {
+        var resolvedUrl = resolveActiveBackdropUrl();
+        var cssUrl = resolvedUrl;
+        if (resolvedUrl.indexOf('visual/images/') === 0) {
+            cssUrl = './' + resolvedUrl;
+        }
+        var styleObj = {
+            'background-image': 'url("' + cssUrl.replace(/"/g, '%22') + '")'
+        };
+        if (config.backgroundMode === 'custom' && config.backgroundCustomTile) {
+            styleObj['background-repeat'] = 'repeat';
+            styleObj['background-size'] = 'auto';
+            styleObj['background-position'] = 'top left';
+        }
+        $scope.appBackdropImageStyle = styleObj;
+    }
+    
+    updateAppBackdrop();
+    $scope.$watch(function () {
+        var px = config.backgroundPeapix;
+        return [
+            config.backgroundMode,
+            config.backgroundCustomUrl,
+            config.backgroundCustomTile,
+            config.backgroundPresetId,
+            config.backgroundPeapixCountry,
+            px ? px.id : '',
+            px ? px.date : '',
+            px ? px.fullUrl : '',
+            config.backgroundMatchTheme
+        ].join('|');
+    }, updateAppBackdrop);
     
     $scope.lastSignificantEvent = 'appJustStarted';
     
@@ -341,12 +557,14 @@ function AppCtrl($scope, $location, config, feedsService, articlesService, favic
         
         // perform database compaction every 7 days
         if (!schedule.nextDatabaseCompaction || schedule.nextDatabaseCompaction <= nowTime) {
-            // assume month is 31 days
-            var olderThan = nowTime - (config.keepArticlesForMonths * 31 * 24 * 60 * 60 * 1000);
-            articlesService.removeOlderThan(olderThan, config.keepTaggedArticlesForever, config.keepSavedArticlesForever)
-            .then(function (numRemoved) {
-                // done
-            });
+            if (config.deleteOldArticles) {
+                // assume month is 31 days
+                var olderThan = nowTime - (config.keepArticlesForMonths * 31 * 24 * 60 * 60 * 1000);
+                articlesService.removeOlderThan(olderThan, config.keepTaggedArticlesForever, config.keepSavedArticlesForever)
+                .then(function (numRemoved) {
+                    // done
+                });
+            }
             schedule.nextDatabaseCompaction = nowTime + daysToMs(3);
         }
         
@@ -364,8 +582,12 @@ function AppCtrl($scope, $location, config, feedsService, articlesService, favic
             downloadService.downloadDueFeeds();
         }
     }, 60000);
-    // promptly populate missing favicons for live feeds
+    // promptly populate missing or broken favicons for live feeds
     setTimeout(function () {
+        if (faviconsService && typeof faviconsService.repairMissing === 'function') {
+            faviconsService.repairMissing(feedsService.feeds);
+            return;
+        }
         var missing = feedsService.feeds.filter(function (f) {
             return !f.favicon && f.url && f.url.indexOf('sample://') !== 0;
         });

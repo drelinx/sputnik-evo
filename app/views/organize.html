@@ -103,6 +103,27 @@
                     <h2>Organize your feeds</h2>
                     <div class="organize__section-actions">
                         <span class="organize__section-hint">Click any feed name to rename</span>
+                        <div class="organize__sort-group" ng-if="feeds.length > 1">
+                            <label class="organize__sort-label" for="organizeFeedSortSelect">Sort:</label>
+                            <select id="organizeFeedSortSelect"
+                                    class="organize__sort-select"
+                                    ng-model="feedSortBy"
+                                    ng-change="applyFeedSort()">
+                                <option value="folder">Folder</option>
+                                <option value="title">Publication (A–Z)</option>
+                                <option value="health">Health state</option>
+                            </select>
+                            <a class="button2  button2--icon-only"
+                               ng-click="toggleFeedSortDir()"
+                               title="{{feedSortDir == 'asc' ? 'Ascending (click to reverse)' : 'Descending (click to reverse)'}}">
+                                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                    <line ng-if="feedSortDir == 'asc'" x1="8" y1="13" x2="8" y2="3"/>
+                                    <polyline ng-if="feedSortDir == 'asc'" points="4.5 6.5 8 3 11.5 6.5"/>
+                                    <line ng-if="feedSortDir != 'asc'" x1="8" y1="3" x2="8" y2="13"/>
+                                    <polyline ng-if="feedSortDir != 'asc'" points="4.5 9.5 8 13 11.5 9.5"/>
+                                </svg>
+                            </a>
+                        </div>
                         <a class="button2"
                            ng-click="checkAllFeedsHealth()"
                            ng-class="{'button2--inactive': checkingHealth || feeds.length == 0}"
@@ -120,9 +141,27 @@
                     <table class="organize__table">
                         <thead>
                             <tr>
-                                <th>Publication</th>
-                                <th>Folder</th>
-                                <th>Health</th>
+                                <th class="organize__th-sortable"
+                                    ng-class="{'organize__th-sortable--active': feedSortBy == 'title'}"
+                                    ng-click="sortFeedsBy('title')"
+                                    title="Sort by publication name">
+                                    Publication
+                                    <span ng-if="feedSortBy == 'title'" class="organize__sort-arrow">{{feedSortDir == 'asc' ? '&#9650;' : '&#9660;'}}</span>
+                                </th>
+                                <th class="organize__th-sortable"
+                                    ng-class="{'organize__th-sortable--active': feedSortBy == 'folder'}"
+                                    ng-click="sortFeedsBy('folder')"
+                                    title="Sort by folder">
+                                    Folder
+                                    <span ng-if="feedSortBy == 'folder'" class="organize__sort-arrow">{{feedSortDir == 'asc' ? '&#9650;' : '&#9660;'}}</span>
+                                </th>
+                                <th class="organize__th-sortable"
+                                    ng-class="{'organize__th-sortable--active': feedSortBy == 'health'}"
+                                    ng-click="sortFeedsBy('health')"
+                                    title="Sort by health state">
+                                    Health
+                                    <span ng-if="feedSortBy == 'health'" class="organize__sort-arrow">{{feedSortDir == 'asc' ? '&#9650;' : '&#9660;'}}</span>
+                                </th>
                                 <th class="organize__col-num">Unread / Total</th>
                                 <th class="organize__col-checked">Checked</th>
                                 <th class="organize__col-actions">Actions</th>

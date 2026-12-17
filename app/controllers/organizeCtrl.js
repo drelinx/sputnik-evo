@@ -35,19 +35,80 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
         });
     }
     
+    $scope.feedSortBy = 'folder';
+    $scope.feedSortDir = 'asc';
+    
+    var HEALTH_ORDER = {
+        healthy: 0,
+        dormant: 1,
+        dead: 2,
+        offline: 3,
+        paused: 4,
+        checking: 5,
+        unknown: 6
+    };
+    
+    function getHealthRank(feed) {
+        if (!feed) { return HEALTH_ORDER.unknown; }
+        var key = feed.paused ? 'paused' : (feed.healthStatus || 'unknown');
+        return Object.prototype.hasOwnProperty.call(HEALTH_ORDER, key) ? HEALTH_ORDER[key] : HEALTH_ORDER.unknown;
+    }
+    
+    function sortFeedsList() {
+        var dir = ($scope.feedSortDir === 'desc') ? -1 : 1;
+        var mode = $scope.feedSortBy || 'folder';
+        $scope.feeds = feedsService.feeds.slice().sort(function (a, b) {
+            var cmp = 0;
+            if (mode === 'title') {
+                cmp = (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
+            } else if (mode === 'health') {
+                cmp = getHealthRank(a) - getHealthRank(b);
+                if (cmp === 0) {
+                    cmp = String(a.healthLabel || '').localeCompare(String(b.healthLabel || ''), undefined, { sensitivity: 'base' });
+                }
+            } else {
+                var catA = a.category || '';
+                var catB = b.category || '';
+                if (!catA && catB) {
+                    cmp = 1;
+                } else if (catA && !catB) {
+                    cmp = -1;
+                } else if (catA !== catB) {
+                    cmp = catA.localeCompare(catB, undefined, { sensitivity: 'base', numeric: true });
+                }
+            }
+            if (cmp !== 0) {
+                return cmp * dir;
+            }
+            return (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
+        });
+    }
+    
+    $scope.applyFeedSort = function () {
+        sortFeedsList();
+    };
+    
+    $scope.toggleFeedSortDir = function () {
+        $scope.feedSortDir = ($scope.feedSortDir === 'asc') ? 'desc' : 'asc';
+        sortFeedsList();
+    };
+    
+    $scope.sortFeedsBy = function (mode) {
+        if ($scope.feedSortBy === mode) {
+            $scope.feedSortDir = ($scope.feedSortDir === 'asc') ? 'desc' : 'asc';
+        } else {
+            $scope.feedSortBy = mode;
+            $scope.feedSortDir = 'asc';
+        }
+        sortFeedsList();
+    };
+    
     function refresh() {
         $scope.feedsTree = feedsService.tree;
         $scope.categories = feedsService.tree.filter(function (item) {
             return item.type === 'category';
         });
-        $scope.feeds = feedsService.feeds.slice().sort(function (a, b) {
-            var catA = a.category || '\uffff';
-            var catB = b.category || '\uffff';
-            if (catA !== catB) {
-                return catA.localeCompare(catB);
-            }
-            return a.title.localeCompare(b.title);
-        });
+        sortFeedsList();
         $scope.categoriesNames = feedsService.categoriesNames;
         $scope.feedsCount = feedsService.feeds.length;
         $scope.liveFeedsCount = feedsService.feeds.filter(function (f) {
@@ -75,6 +136,7 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
         $scope.checkingHealth = true;
         feedsService.checkAllFeedsHealth().then(function () {
             $scope.checkingHealth = false;
+            sortFeedsList();
             var deadCount = feedsService.feeds.filter(function (f) { return f.healthStatus === 'dead'; }).length;
             var dormantCount = feedsService.feeds.filter(function (f) { return f.healthStatus === 'dormant'; }).length;
             var msg = 'Health check complete.';
@@ -85,6 +147,7 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
             safeApply();
         }, function () {
             $scope.checkingHealth = false;
+            sortFeedsList();
             safeApply();
         });
     };

@@ -40,6 +40,23 @@
 </head>
 <body>
     
+    <div class="app-backdrop  backdrop-surface--{{config.readingSurface}}"
+         ng-class="{
+             'app-backdrop--match-palette': config.backgroundMatchTheme,
+             'app-backdrop--overlay-scanlines': config.backgroundOverlayEnabled && config.backgroundOverlayType == 'scanlines',
+             'app-backdrop--overlay-diagonal-scanlines': config.backgroundOverlayEnabled && config.backgroundOverlayType == 'diagonal-scanlines',
+             'app-backdrop--overlay-blur': config.backgroundOverlayEnabled && config.backgroundOverlayType == 'blur',
+             'app-backdrop--overlay-pixel-matrix': config.backgroundOverlayEnabled && config.backgroundOverlayType == 'pixel-matrix',
+             'app-backdrop--overlay-droplets': config.backgroundOverlayEnabled && config.backgroundOverlayType == 'droplets'
+         }"
+         aria-hidden="true">
+        <div class="app-backdrop__blur-layer">
+            <div class="app-backdrop__img" ng-style="appBackdropImageStyle"></div>
+        </div>
+        <div class="app-backdrop__tint"></div>
+        <div class="app-backdrop__effect"></div>
+    </div>
+    
     <ng-view></ng-view>
     
     <div class="notification-bar"

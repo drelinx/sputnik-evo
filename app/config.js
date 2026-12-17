@@ -51,6 +51,11 @@ function initSputnikConfig() {
         setUserConfProperty('articlesPerPage', 30);
     }
     
+    if (userConf.deleteOldArticles === undefined || !userConf._deleteOldDefaultOff) {
+        setUserConfProperty('deleteOldArticles', false);
+        setUserConfProperty('_deleteOldDefaultOff', true);
+    }
+    
     if (userConf.keepArticlesForMonths === undefined) {
         setUserConfProperty('keepArticlesForMonths', 12);
     }
@@ -102,6 +107,9 @@ function initSputnikConfig() {
     if (userConf.saveArticleOnTag === undefined) {
         setUserConfProperty('saveArticleOnTag', false);
     }
+    if (userConf.excludePinnedFromFeedCap === undefined || !userConf._defaultsV3Applied) {
+        setUserConfProperty('excludePinnedFromFeedCap', true);
+    }
     if (userConf.crtScanlines === undefined) {
         setUserConfProperty('crtScanlines', false);
     }
@@ -110,6 +118,54 @@ function initSputnikConfig() {
     }
     if (userConf.readingSurface === 'custom' || userConf.readingSurface === 'blend') {
         setUserConfProperty('readingSurface', 'orange-phosphor');
+    }
+    if (userConf.backgroundMode === undefined) {
+        setUserConfProperty('backgroundMode', 'default');
+    }
+    if (userConf.backgroundCustomUrl === undefined) {
+        setUserConfProperty('backgroundCustomUrl', '');
+    }
+    if (userConf.backgroundCustomSource === undefined) {
+        setUserConfProperty('backgroundCustomSource', 'url');
+    }
+    if (userConf.backgroundCustomTile === undefined) {
+        setUserConfProperty('backgroundCustomTile', false);
+    }
+    if (userConf.backgroundPresetId === undefined) {
+        setUserConfProperty('backgroundPresetId', 'paper-teal');
+    }
+    if (userConf.backgroundPeapixCountry === undefined) {
+        setUserConfProperty('backgroundPeapixCountry', 'us');
+    }
+    if (userConf.backgroundPeapix === undefined) {
+        setUserConfProperty('backgroundPeapix', null);
+    }
+    if (userConf.backgroundMatchTheme === undefined) {
+        setUserConfProperty('backgroundMatchTheme', false);
+    }
+    if (userConf.backgroundOverlayEnabled === undefined) {
+        setUserConfProperty('backgroundOverlayEnabled', false);
+    }
+    if (userConf.backgroundOverlayType === undefined) {
+        setUserConfProperty('backgroundOverlayType', 'scanlines');
+    }
+    if (userConf.limitDeletedArticles === undefined) {
+        setUserConfProperty('limitDeletedArticles', false);
+    }
+    if (userConf.maxDeletedArticles === undefined) {
+        setUserConfProperty('maxDeletedArticles', 100);
+    }
+    if (userConf.articleSortBy === undefined) {
+        setUserConfProperty('articleSortBy', 'published');
+    }
+    if (userConf.articleSortDir === undefined) {
+        setUserConfProperty('articleSortDir', 'desc');
+    }
+    if (userConf.scrollLinesPerJump === undefined || (!userConf._defaultsV3Applied && Number(userConf.scrollLinesPerJump) === 12)) {
+        setUserConfProperty('scrollLinesPerJump', 15);
+    }
+    if (!userConf._defaultsV3Applied) {
+        setUserConfProperty('_defaultsV3Applied', true);
     }
     
     return  {
@@ -153,6 +209,12 @@ function initSputnikConfig() {
         },
         set lastFeedsDownload(value) {
             setUserConfProperty('lastFeedsDownload', value);
+        },
+        get deleteOldArticles() {
+            return Boolean(userConf.deleteOldArticles);
+        },
+        set deleteOldArticles(value) {
+            setUserConfProperty('deleteOldArticles', Boolean(value));
         },
         get keepArticlesForMonths() {
             return userConf.keepArticlesForMonths;
@@ -254,6 +316,12 @@ function initSputnikConfig() {
         set saveArticleOnTag(value) {
             setUserConfProperty('saveArticleOnTag', Boolean(value));
         },
+        get excludePinnedFromFeedCap() {
+            return Boolean(userConf.excludePinnedFromFeedCap);
+        },
+        set excludePinnedFromFeedCap(value) {
+            setUserConfProperty('excludePinnedFromFeedCap', Boolean(value));
+        },
         get crtScanlines() {
             return Boolean(userConf.crtScanlines);
         },
@@ -265,6 +333,126 @@ function initSputnikConfig() {
         },
         set glowingTitles(value) {
             setUserConfProperty('glowingTitles', Boolean(value));
+        },
+        get backgroundMode() {
+            var m = userConf.backgroundMode;
+            if (m === 'default' || m === 'custom' || m === 'peapix' || m === 'preset') {
+                return m;
+            }
+            return 'default';
+        },
+        set backgroundMode(value) {
+            setUserConfProperty('backgroundMode', value);
+        },
+        get backgroundCustomUrl() {
+            return typeof userConf.backgroundCustomUrl === 'string' ? userConf.backgroundCustomUrl : '';
+        },
+        set backgroundCustomUrl(value) {
+            setUserConfProperty('backgroundCustomUrl', typeof value === 'string' ? value : '');
+        },
+        get backgroundCustomSource() {
+            return userConf.backgroundCustomSource === 'upload' ? 'upload' : 'url';
+        },
+        set backgroundCustomSource(value) {
+            setUserConfProperty('backgroundCustomSource', value === 'upload' ? 'upload' : 'url');
+        },
+        get backgroundCustomTile() {
+            return Boolean(userConf.backgroundCustomTile);
+        },
+        set backgroundCustomTile(value) {
+            setUserConfProperty('backgroundCustomTile', Boolean(value));
+        },
+        get backgroundPresetId() {
+            return typeof userConf.backgroundPresetId === 'string' ? userConf.backgroundPresetId : 'paper-teal';
+        },
+        set backgroundPresetId(value) {
+            setUserConfProperty('backgroundPresetId', value);
+        },
+        get backgroundPeapixCountry() {
+            return userConf.backgroundPeapixCountry === 'jp' ? 'jp' : 'us';
+        },
+        set backgroundPeapixCountry(value) {
+            setUserConfProperty('backgroundPeapixCountry', value === 'jp' ? 'jp' : 'us');
+        },
+        get backgroundPeapix() {
+            return userConf.backgroundPeapix || null;
+        },
+        set backgroundPeapix(value) {
+            setUserConfProperty('backgroundPeapix', value || null);
+        },
+        get backgroundMatchTheme() {
+            return Boolean(userConf.backgroundMatchTheme);
+        },
+        set backgroundMatchTheme(value) {
+            setUserConfProperty('backgroundMatchTheme', Boolean(value));
+        },
+        get backgroundOverlayEnabled() {
+            return Boolean(userConf.backgroundOverlayEnabled);
+        },
+        set backgroundOverlayEnabled(value) {
+            setUserConfProperty('backgroundOverlayEnabled', Boolean(value));
+        },
+        get backgroundOverlayType() {
+            var t = userConf.backgroundOverlayType;
+            if (t === 'scanlines' || t === 'diagonal-scanlines' || t === 'blur' || t === 'pixel-matrix' || t === 'droplets') {
+                return t;
+            }
+            return 'scanlines';
+        },
+        set backgroundOverlayType(value) {
+            var valid = (value === 'scanlines' || value === 'diagonal-scanlines' || value === 'blur' || value === 'pixel-matrix' || value === 'droplets') ? value : 'scanlines';
+            setUserConfProperty('backgroundOverlayType', valid);
+        },
+        get limitDeletedArticles() {
+            return Boolean(userConf.limitDeletedArticles);
+        },
+        set limitDeletedArticles(value) {
+            setUserConfProperty('limitDeletedArticles', Boolean(value));
+        },
+        get maxDeletedArticles() {
+            var n = parseInt(userConf.maxDeletedArticles, 10);
+            if (!Number.isFinite(n) || n < 1) {
+                return 100;
+            }
+            return Math.min(10000, n);
+        },
+        set maxDeletedArticles(value) {
+            var n = parseInt(value, 10);
+            if (!Number.isFinite(n) || n < 1) {
+                return;
+            }
+            setUserConfProperty('maxDeletedArticles', Math.min(10000, n));
+        },
+        get articleSortBy() {
+            var v = userConf.articleSortBy;
+            if (v === 'published' || v === 'added' || v === 'author' || v === 'subject') {
+                return v;
+            }
+            return 'published';
+        },
+        set articleSortBy(value) {
+            var valid = (value === 'published' || value === 'added' || value === 'author' || value === 'subject') ? value : 'published';
+            setUserConfProperty('articleSortBy', valid);
+        },
+        get articleSortDir() {
+            return userConf.articleSortDir === 'asc' ? 'asc' : 'desc';
+        },
+        set articleSortDir(value) {
+            setUserConfProperty('articleSortDir', value === 'asc' ? 'asc' : 'desc');
+        },
+        get scrollLinesPerJump() {
+            var n = parseInt(userConf.scrollLinesPerJump, 10);
+            if (!Number.isFinite(n) || n < 1) {
+                return 15;
+            }
+            return Math.min(200, n);
+        },
+        set scrollLinesPerJump(value) {
+            var n = parseInt(value, 10);
+            if (!Number.isFinite(n) || n < 1) {
+                return;
+            }
+            setUserConfProperty('scrollLinesPerJump', Math.min(200, n));
         }
     };
 }

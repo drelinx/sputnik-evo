@@ -98,8 +98,21 @@
                                 ng-class="{'feeds-tree__category--selected': smartView == 'category' && selectedCategory == feed}"
                                 class="feeds-tree__category  feeds-tree__category--minor"
                                 title="Right-click for feed options">
-                                <div ng-hide="feed.favicon != undefined" class="feeds-tree__icon  feeds-tree__icon--none"/>
-                                <img ng-show="feed.favicon != undefined" ng-src="{{feed.favicon}}" class="feeds-tree__icon"/>
+                                <span ng-if="feed.healthStatus == 'dead'"
+                                      class="feeds-tree__icon  feeds-tree__icon--alert"
+                                      title="{{feed.healthLabel}}{{feed.healthDetail ? ' — ' + feed.healthDetail : ''}}"
+                                      aria-label="Unhealthy feed">
+                                    <svg viewBox="0 0 16 16" width="14" height="14">
+                                        <path d="M8 1.4L15 14H1L8 1.4z" fill="#f5b700" stroke="#9a6700" stroke-width="0.9" stroke-linejoin="round"/>
+                                        <rect x="7.35" y="5.6" width="1.3" height="4.4" rx="0.6" fill="#231f20"/>
+                                        <circle cx="8" cy="11.7" r="0.85" fill="#231f20"/>
+                                    </svg>
+                                </span>
+                                <div ng-if="feed.healthStatus != 'dead' && !feed.favicon && feed.faviconMode != 'none'" class="feeds-tree__icon  feeds-tree__icon--none"/>
+                                <img ng-if="feed.healthStatus != 'dead' && feed.favicon"
+                                     ng-src="{{feed.favicon}}"
+                                     class="feeds-tree__icon"
+                                     ng-class="{'favicon-squircle': feed.faviconUnderlay, 'favicon-squircle--black': feed.faviconUnderlay == 'black', 'favicon-squircle--white': feed.faviconUnderlay == 'white'}"/>
                                 <span class="feeds-tree__category-name">{{feed.title}}</span>
                                 <span ng-show="feed.unreadArticlesCount > 0" class="feeds-tree__count">{{feed.unreadArticlesCount}}</span>
                             </h2>
@@ -111,8 +124,21 @@
                         ng-class="{'feeds-tree__category--selected': smartView == 'category' && selectedCategory == item, 'feeds-tree__category-last-minor': $last == true}"
                         class="feeds-tree__category  feeds-tree__category--minor"
                         title="Right-click for feed options">
-                        <div ng-hide="item.favicon != undefined" class="feeds-tree__icon  feeds-tree__icon--none"/>
-                        <img ng-show="item.favicon != undefined" ng-src="{{item.favicon}}" class="feeds-tree__icon"/>
+                        <span ng-if="item.healthStatus == 'dead'"
+                              class="feeds-tree__icon  feeds-tree__icon--alert"
+                              title="{{item.healthLabel}}{{item.healthDetail ? ' — ' + item.healthDetail : ''}}"
+                              aria-label="Unhealthy feed">
+                            <svg viewBox="0 0 16 16" width="14" height="14">
+                                <path d="M8 1.4L15 14H1L8 1.4z" fill="#f5b700" stroke="#9a6700" stroke-width="0.9" stroke-linejoin="round"/>
+                                <rect x="7.35" y="5.6" width="1.3" height="4.4" rx="0.6" fill="#231f20"/>
+                                <circle cx="8" cy="11.7" r="0.85" fill="#231f20"/>
+                            </svg>
+                        </span>
+                        <div ng-if="item.healthStatus != 'dead' && !item.favicon && item.faviconMode != 'none'" class="feeds-tree__icon  feeds-tree__icon--none"/>
+                        <img ng-if="item.healthStatus != 'dead' && item.favicon"
+                             ng-src="{{item.favicon}}"
+                             class="feeds-tree__icon"
+                             ng-class="{'favicon-squircle': item.faviconUnderlay, 'favicon-squircle--black': item.faviconUnderlay == 'black', 'favicon-squircle--white': item.faviconUnderlay == 'white'}"/>
                         <span class="feeds-tree__category-name">{{item.title}}</span>
                         <span ng-show="item.unreadArticlesCount > 0" class="feeds-tree__count">{{item.unreadArticlesCount}}</span>
                     </h2>
@@ -336,20 +362,17 @@
                         </div>
                     </div>
                     
-                    <!-- All tags filter menu (between time span and view mode selectors) -->
+                    <!-- Tags filter menu -->
                     <div ng-show="smartView != 'trash'" class="topbar-dropdown  js-tag-menu-wrap">
-                        <a class="button2  topbar-dropdown__btn"
+                        <a class="button2  topbar-dropdown__btn  topbar-dropdown__btn--icon-only"
                            ng-class="{'button2--active': showTagMenu || selectedTag}"
                            ng-click="toggleTagFilterMenu($event)"
-                           title="Filter by tag">
-                            <span ng-if="selectedTag" class="topbar-dropdown__swatch" ng-style="{ backgroundColor: selectedTag.color.text, borderColor: selectedTag.color.border }"></span>
-                            <svg ng-if="!selectedTag" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                           title="{{selectedTag ? 'Filtered by tag: ' + selectedTag.name : 'Filter by tag'}}"
+                           aria-label="{{selectedTag ? 'Filtered by tag: ' + selectedTag.name : 'Filter by tag'}}">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                                 ng-style="selectedTag ? { color: selectedTag.color.text } : null">
                                 <path d="M2 8.2V3.2A1.2 1.2 0 0 1 3.2 2h5L14 7.8a1.4 1.4 0 0 1 0 2l-4.2 4.2a1.4 1.4 0 0 1-2 0L2 8.2z"/>
                                 <circle cx="5.2" cy="5.2" r="0.9" fill="currentColor" stroke="none"/>
-                            </svg>
-                            <span class="topbar-dropdown__label">{{selectedTag ? selectedTag.name : 'All tags'}}</span>
-                            <svg class="topbar-dropdown__caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="4 6 8 10 12 6"/>
                             </svg>
                         </a>
                         <div ng-if="showTagMenu" class="topbar-dropdown__menu  topbar-dropdown__menu--tags">
@@ -368,6 +391,61 @@
                                 <span ng-if="selectedTag && selectedTag._id == t._id" class="topbar-dropdown__check">&#10003;</span>
                             </a>
                             <div ng-if="allTags.length == 0" class="topbar-dropdown__empty">No tags created yet</div>
+                        </div>
+                    </div>
+                    
+                    <!-- Sorting dropdown menu -->
+                    <div ng-show="smartView != 'trash'" class="topbar-dropdown  js-sort-menu-wrap">
+                        <a class="button2  topbar-dropdown__btn  topbar-dropdown__btn--icon-only"
+                           ng-class="{'button2--active': showSortMenu || articleSortBy != 'published' || articleSortDir != 'desc'}"
+                           ng-click="toggleSortMenu($event)"
+                           title="Sort articles"
+                           aria-label="Sort articles">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="5" y1="13.5" x2="5" y2="2.5"/>
+                                <polyline points="2.5 5 5 2.5 7.5 5"/>
+                                <line x1="11" y1="2.5" x2="11" y2="13.5"/>
+                                <polyline points="8.5 11 11 13.5 13.5 11"/>
+                            </svg>
+                        </a>
+                        <div ng-if="showSortMenu" class="topbar-dropdown__menu">
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortBy == 'author'}"
+                               ng-click="selectArticleSort('author')">
+                                <span>Author</span>
+                                <span ng-if="articleSortBy == 'author'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortBy == 'subject'}"
+                               ng-click="selectArticleSort('subject')">
+                                <span>Subject</span>
+                                <span ng-if="articleSortBy == 'subject'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortBy == 'added'}"
+                               ng-click="selectArticleSort('added')">
+                                <span>Date added</span>
+                                <span ng-if="articleSortBy == 'added'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortBy == 'published'}"
+                               ng-click="selectArticleSort('published')">
+                                <span>Date published</span>
+                                <span ng-if="articleSortBy == 'published'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <div class="topbar-dropdown__divider"></div>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortDir == 'asc'}"
+                               ng-click="selectArticleSortDir('asc')">
+                                <span>Ascending</span>
+                                <span ng-if="articleSortDir == 'asc'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortDir == 'desc'}"
+                               ng-click="selectArticleSortDir('desc')">
+                                <span>Descending</span>
+                                <span ng-if="articleSortDir == 'desc'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
                         </div>
                     </div>
                     
@@ -482,6 +560,10 @@
                             <div class="reading-prefs__hint">*Size &amp; Width settings for split view &amp; reading mode</div>
                             <div class="reading-prefs__toggles">
                                 <label class="reading-prefs__check">
+                                    <span>Recolor background image</span>
+                                    <input type="checkbox" ng-model="config.backgroundMatchTheme" />
+                                </label>
+                                <label class="reading-prefs__check">
                                     <span>CRT scanlines</span>
                                     <input type="checkbox" ng-model="config.crtScanlines" />
                                 </label>
@@ -533,44 +615,12 @@
                              ng-class="{'split-card--selected': selectedArticle == art, 'article-item--read': art.isRead}"
                              class="split-card">
                             <div class="split-card__meta">
+                                <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread" title="Unread"></span>
                                 <span class="split-card__source">{{art.feed ? art.feed.title : art.feedUrl}}</span>
+                                <span ng-if="art.shortAuthor" class="card-meta__sep">|</span>
+                                <span ng-if="art.shortAuthor" class="card-meta__author" title="{{art.author}}">{{art.shortAuthor}}</span>
                                 <span class="split-card__dot">&middot;</span>
                                 <span>{{art.relativeTime}}</span>
-                                <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread">&middot; Unread</span>
-                                <span ng-if="art.isSaved" class="split-card__saved" title="Saved">&#9733;</span>
-                                <div class="split-card__hover-actions">
-                                    <a ng-if="smartView != 'trash'"
-                                       class="split-card__action-icon  split-card__tag-link"
-                                       ng-class="{'split-card__tag-link--tagged': art.tags.length > 0}"
-                                       ng-click="openTagMenu(art, $event)"
-                                       title="Tags">
-                                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M2 8.2V3.2A1.2 1.2 0 0 1 3.2 2h5L14 7.8a1.4 1.4 0 0 1 0 2l-4.2 4.2a1.4 1.4 0 0 1-2 0L2 8.2z"/>
-                                            <circle cx="5.2" cy="5.2" r="0.9" fill="currentColor" stroke="none"/>
-                                        </svg>
-                                    </a>
-                                    <a ng-if="smartView != 'trash'"
-                                       class="split-card__action-icon  split-card__read-link"
-                                       ng-class="{'split-card__read-link--read': art.isRead}"
-                                       ng-click="toggleRead(art, $event)"
-                                       title="{{art.isRead ? 'Mark unread' : 'Mark read'}}">
-                                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                                            <circle cx="8" cy="8" r="6"/>
-                                            <polyline ng-if="!art.isRead" points="5.4 8.2 7.2 10 10.8 6.2"/>
-                                        </svg>
-                                    </a>
-                                    <a ng-if="smartView != 'trash'"
-                                       class="split-card__action-icon  split-card__save-link"
-                                       ng-class="{'split-card__save-link--saved': art.isSaved}"
-                                       ng-click="toggleSave(art, $event)"
-                                       title="{{art.isSaved ? 'Remove bookmark' : 'Save bookmark'}}">
-                                        <svg width="13" height="13" viewBox="0 0 16 16" ng-attr-fill="{{art.isSaved ? 'currentColor' : 'none'}}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M4 2.5h8a1 1 0 0 1 1 1v10.5l-5-3-5 3V3.5a1 1 0 0 1 1-1z"/>
-                                        </svg>
-                                    </a>
-                                    <a ng-if="smartView != 'trash'" class="split-card__delete-link" ng-click="deleteArticle(art, $event)" title="Move to Recycle Bin">Delete</a>
-                                    <a ng-if="smartView == 'trash'" ng-click="restoreArticle(art, $event)" title="Restore article">Restore</a>
-                                </div>
                             </div>
                             <div class="split-card__body">
                                 <div class="split-card__text">
@@ -581,11 +631,47 @@
                                     <img ng-src="{{art.thumbnail}}" alt="" />
                                 </div>
                             </div>
+                            <div ng-if="art.tags.length > 0 || art.note" class="split-card__badges">
+                                <span ng-if="art.note" class="split-card__note">Note</span>
+                                <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
+                            </div>
                             <div class="split-card__footer">
                                 <span>{{art.readingTime}} min read</span>
-                                <span ng-if="art.note" class="split-card__note">&middot; Has note</span>
                                 <span ng-if="art.isDeleted" class="split-card__trash-days">&middot; {{art.trashDaysLeft}}d left</span>
-                                <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
+                                <span class="split-card__actions">
+                                    <a ng-if="smartView != 'trash'"
+                                       class="button2  button2--icon-only"
+                                       ng-class="{'button2--tagged': art.tags.length > 0}"
+                                       ng-click="openTagMenu(art, $event)"
+                                       title="Tags">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M2 8.2V3.2A1.2 1.2 0 0 1 3.2 2h5L14 7.8a1.4 1.4 0 0 1 0 2l-4.2 4.2a1.4 1.4 0 0 1-2 0L2 8.2z"/>
+                                            <circle cx="5.2" cy="5.2" r="0.9" fill="currentColor" stroke="none"/>
+                                        </svg>
+                                    </a>
+                                    <a ng-if="smartView != 'trash'"
+                                       class="button2  button2--icon-only"
+                                       ng-class="{'button2--active': art.isRead}"
+                                       ng-click="toggleRead(art, $event)"
+                                       title="{{art.isRead ? 'Mark unread' : 'Mark read'}}">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                            <circle cx="8" cy="8" r="6"/>
+                                            <polyline ng-if="!art.isRead" points="5.4 8.2 7.2 10 10.8 6.2"/>
+                                        </svg>
+                                    </a>
+                                    <a ng-if="smartView != 'trash'"
+                                       class="button2  button2--icon-only"
+                                       ng-class="{'button2--saved': art.isSaved}"
+                                       ng-click="toggleSave(art, $event)"
+                                       title="{{art.isSaved ? 'Remove bookmark' : 'Save bookmark'}}">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" ng-attr-fill="{{art.isSaved ? 'currentColor' : 'none'}}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M4 2.5h8a1 1 0 0 1 1 1v10.5l-5-3-5 3V3.5a1 1 0 0 1 1-1z"/>
+                                        </svg>
+                                    </a>
+                                    <a ng-if="smartView != 'trash'" class="button2  button2--danger" ng-click="deleteArticle(art, $event)" title="Move to Recycle Bin">Delete</a>
+                                    <a ng-if="smartView == 'trash'" class="button2" ng-click="restoreArticle(art, $event)" title="Restore article">Restore</a>
+                                    <a ng-if="smartView == 'trash'" class="button2  button2--danger" ng-click="deleteArticleForever(art, $event)" title="Delete forever">Delete forever</a>
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -602,10 +688,15 @@
                             </div>
                             <div class="magazine-card__editorial-copy">
                                 <div class="magazine-card__meta">
-                                    <img ng-if="art.feed && art.feed.favicon" ng-src="{{art.feed.favicon}}" class="article__feed-icon"/>
+                                    <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread" title="Unread"></span>
+                                    <img ng-if="art.feed && art.feed.favicon"
+                                         ng-src="{{art.feed.favicon}}"
+                                         class="article__feed-icon"
+                                         ng-class="{'favicon-squircle': art.feed.faviconUnderlay, 'favicon-squircle--black': art.feed.faviconUnderlay == 'black', 'favicon-squircle--white': art.feed.faviconUnderlay == 'white'}"/>
                                     <span class="magazine-card__source">{{art.feed ? art.feed.title : art.feedUrl}}</span>
+                                    <span ng-if="art.shortAuthor" class="card-meta__sep">|</span>
+                                    <span ng-if="art.shortAuthor" class="card-meta__author" title="{{art.author}}">{{art.shortAuthor}}</span>
                                     <span>&middot; {{art.relativeTime}}</span>
-                                    <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread">&middot; Unread</span>
                                     <span ng-if="art.isDeleted" class="split-card__trash-days">&middot; {{art.trashDaysLeft}}d left</span>
                                 </div>
                                 <h2 class="magazine-card__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</h2>
@@ -680,10 +771,15 @@
                                 </div>
                                 <div class="magazine-card__main">
                                     <div class="magazine-card__meta">
-                                        <img ng-if="art.feed && art.feed.favicon" ng-src="{{art.feed.favicon}}" class="article__feed-icon"/>
+                                        <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread" title="Unread"></span>
+                                        <img ng-if="art.feed && art.feed.favicon"
+                                             ng-src="{{art.feed.favicon}}"
+                                             class="article__feed-icon"
+                                             ng-class="{'favicon-squircle': art.feed.faviconUnderlay, 'favicon-squircle--black': art.feed.faviconUnderlay == 'black', 'favicon-squircle--white': art.feed.faviconUnderlay == 'white'}"/>
                                         <span class="magazine-card__source">{{art.feed ? art.feed.title : art.feedUrl}}</span>
+                                        <span ng-if="art.shortAuthor" class="card-meta__sep">|</span>
+                                        <span ng-if="art.shortAuthor" class="card-meta__author" title="{{art.author}}">{{art.shortAuthor}}</span>
                                         <span>&middot; {{art.relativeTime}}</span>
-                                        <span ng-if="!art.isRead && smartView != 'trash'" class="split-card__unread">&middot; Unread</span>
                                         <span ng-if="art.isDeleted" class="split-card__trash-days">&middot; {{art.trashDaysLeft}}d left</span>
                                     </div>
                                     <h2 class="magazine-card__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</h2>
@@ -744,7 +840,6 @@
                             <span class="headline-row__dot" ng-class="{'headline-row__dot--unread': !art.isRead}"></span>
                             <span class="headline-row__source">{{art.feed ? art.feed.title : art.feedUrl}}</span>
                             <span class="headline-row__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</span>
-                            <span ng-if="art.isSaved" class="split-card__saved" title="Saved">&#9733;</span>
                             <span ng-if="art.note" class="split-card__note">Note</span>
                             <span class="headline-row__time">{{art.isDeleted ? (art.trashDaysLeft + 'd left') : art.relativeTime}}</span>
                             <span class="headline-row__actions">
@@ -866,6 +961,8 @@
                             
                             <div class="reader-article__byline">
                                 <span>{{selectedArticle.formattedDate}}</span>
+                                <span ng-if="selectedArticle.author" class="reader-article__sep">|</span>
+                                <span ng-if="selectedArticle.author" class="reader-article__author">{{selectedArticle.author}}</span>
                                 <span>&middot; {{selectedArticle.readingTime}} min read</span>
                                 <span ng-if="selectedArticle.siteHost" class="reader-article__host">{{selectedArticle.siteHost}}</span>
                             </div>
@@ -898,6 +995,25 @@
             
         </div>
         
+        <div ng-show="state == 'articles' && presentedArticles.length > 0" class="reader-page-tab">
+            <a class="button2  reader-page-tab__btn"
+               ng-click="pageScroll(-1)"
+               title="Page up (scroll {{config.scrollLinesPerJump}} lines up)"
+               aria-label="Page up">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3.5 10 8 5.5 12.5 10"/>
+                </svg>
+            </a>
+            <a class="button2  reader-page-tab__btn"
+               ng-click="pageScroll(1)"
+               title="Page down (scroll {{config.scrollLinesPerJump}} lines down)"
+               aria-label="Page down">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3.5 6 8 10.5 12.5 6"/>
+                </svg>
+            </a>
+        </div>
+        
     </div>
     
     <!-- Feed Properties Popup -->
@@ -909,6 +1025,26 @@
             </div>
             
             <div class="feed-props-modal__body">
+                <div ng-if="feedProps.feed.healthStatus == 'dead' || feedProps.feed.healthStatus == 'dormant'"
+                     class="feed-props-health-alert">
+                    <span class="feed-props-health-alert__icon" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" width="16" height="16">
+                            <path d="M8 1.4L15 14H1L8 1.4z" fill="#f5b700" stroke="#9a6700" stroke-width="0.9" stroke-linejoin="round"/>
+                            <rect x="7.35" y="5.6" width="1.3" height="4.4" rx="0.6" fill="#231f20"/>
+                            <circle cx="8" cy="11.7" r="0.85" fill="#231f20"/>
+                        </svg>
+                    </span>
+                    <div class="feed-props-health-alert__text">
+                        <strong>Feed health warning ({{feedProps.feed.healthLabel}}):</strong>
+                        <span>{{feedProps.feed.healthDetail || 'This feed could not be found or reached during the last check.'}}</span>
+                    </div>
+                    <button type="button"
+                            class="inputty  feed-props-health-alert__btn"
+                            ng-click="checkPropsFeedHealth()"
+                            ng-disabled="feedProps.checkingPropsHealth">
+                        {{feedProps.checkingPropsHealth ? 'Checking...' : 'Check now'}}
+                    </button>
+                </div>
                 <div class="add-feed__form">
                     <div class="add-feed__row">
                         <label class="add-feed__label" for="props-url-input">Feed URL</label>
@@ -1029,6 +1165,93 @@
                                        ng-model="feedProps.newCategory"
                                        placeholder="New folder name"
                                        class="add-feed__new-category-input"/>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="add-feed__row">
+                        <label class="add-feed__label">Favicon</label>
+                        <div class="add-feed__control">
+                            <div class="feed-props-favicon__row">
+                                <span class="feed-props-favicon__preview">
+                                    <span ng-if="feedProps.faviconBusy" class="spinner"></span>
+                                    <img ng-if="!feedProps.faviconBusy && feedProps.faviconPreviewUrl"
+                                         ng-src="{{feedProps.faviconPreviewUrl}}"
+                                         ng-class="{'favicon-squircle': feedProps.faviconUnderlay, 'favicon-squircle--black': feedProps.faviconUnderlay == 'black', 'favicon-squircle--white': feedProps.faviconUnderlay == 'white'}"
+                                         alt="" />
+                                    <span ng-if="!feedProps.faviconBusy && !feedProps.faviconPreviewUrl"
+                                          class="feed-props-favicon__none-badge">&mdash;</span>
+                                </span>
+                                <div class="feed-props-favicon__choices">
+                                    <button type="button"
+                                            class="button2"
+                                            ng-class="{'button2--active': feedProps.faviconMode == 'auto'}"
+                                            ng-click="setPropsFaviconMode('refetch')"
+                                            ng-disabled="feedProps.faviconBusy">{{feedProps.faviconBusy ? 'Fetching...' : 'Refetch'}}</button>
+                                    <button type="button"
+                                            class="button2"
+                                            ng-class="{'button2--active': feedProps.faviconMode == 'nik'}"
+                                            ng-click="setPropsFaviconMode('nik')"
+                                            ng-disabled="feedProps.faviconBusy">Nik</button>
+                                    <button type="button"
+                                            class="button2"
+                                            ng-class="{'button2--active': feedProps.faviconMode == 'generic'}"
+                                            ng-click="setPropsFaviconMode('generic')"
+                                            ng-disabled="feedProps.faviconBusy">Globe</button>
+                                    <button type="button"
+                                            class="button2"
+                                            ng-class="{'button2--active': feedProps.faviconMode == 'custom'}"
+                                            ng-click="setPropsFaviconMode('custom')"
+                                            ng-disabled="feedProps.faviconBusy">Custom</button>
+                                    <button type="button"
+                                            class="button2"
+                                            ng-class="{'button2--active': feedProps.faviconMode == 'none'}"
+                                            ng-click="setPropsFaviconMode('none')"
+                                            ng-disabled="feedProps.faviconBusy">None</button>
+                                </div>
+                            </div>
+                            <div class="feed-props-favicon__underlay" ng-class="{'feed-props-favicon__underlay--disabled': feedProps.faviconMode == 'none'}">
+                                <span class="feed-props-favicon__underlay-label">Squircle underlay:</span>
+                                <button type="button"
+                                        class="button2  feed-props-favicon__underlay-btn"
+                                        ng-class="{'button2--active': feedProps.faviconUnderlay == 'black'}"
+                                        ng-click="togglePropsFaviconUnderlay('black')"
+                                        ng-disabled="feedProps.faviconBusy || feedProps.faviconMode == 'none'"
+                                        title="Black squircle underlay (click again to clear)">
+                                    <span class="feed-props-favicon__swatch  feed-props-favicon__swatch--black"></span>
+                                    Black
+                                </button>
+                                <button type="button"
+                                        class="button2  feed-props-favicon__underlay-btn"
+                                        ng-class="{'button2--active': feedProps.faviconUnderlay == 'white'}"
+                                        ng-click="togglePropsFaviconUnderlay('white')"
+                                        ng-disabled="feedProps.faviconBusy || feedProps.faviconMode == 'none'"
+                                        title="White squircle underlay (click again to clear)">
+                                    <span class="feed-props-favicon__swatch  feed-props-favicon__swatch--white"></span>
+                                    White
+                                </button>
+                            </div>
+                            <div ng-if="feedProps.faviconMode == 'custom'" class="feed-props-favicon__custom">
+                                <div class="feed-props-favicon__custom-url">
+                                    <input type="text"
+                                           ng-model="feedProps.customFaviconUrlInput"
+                                           placeholder="https://example.com/icon.png" />
+                                    <button type="button"
+                                            class="inputty"
+                                            ng-click="applyPropsCustomFaviconUrl()"
+                                            ng-disabled="feedProps.faviconBusy">Apply</button>
+                                    <label class="feed-props-favicon__upload-btn">
+                                        <input type="file"
+                                               accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/svg+xml,image/jpeg,image/webp,image/gif"
+                                               sputnik-file-change="onPropsFaviconFileSelected($files)" />
+                                        <span>Upload...</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div ng-if="feedProps.faviconNotice" class="feed-props-favicon__notice">{{feedProps.faviconNotice}}</div>
+                            <div ng-if="feedProps.faviconError" class="add-feed__error">{{feedProps.faviconError}}</div>
+                            <div ng-if="feedProps.feed.healthStatus == 'dead'" class="add-feed__unit">
+                                Note: sidebar shows a yellow alert icon while this feed is unhealthy.
                             </div>
                         </div>
                     </div>

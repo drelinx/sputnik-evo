@@ -132,7 +132,7 @@
         App: {
             dataPath: 'sputnik_data',
             manifest: {
-                version: '1.99b build 2619'
+                version: '1.99b build 2651/001'
             }
         },
         Window: {
@@ -430,7 +430,8 @@
                         feedUrl: feedUrl,
                         articles: harvestedArticles,
                         maxEntries: options.maxEntries,
-                        entryContentMode: options.entryContentMode
+                        entryContentMode: options.entryContentMode,
+                        excludePinnedFromCap: Boolean(options.excludePinnedFromCap)
                     }).then(function () {
                         refreshDbSize();
                     });
@@ -479,10 +480,11 @@
                 seedSampleWorkspace: function () {
                     return apiPost('/api/workspace/seed-sample', {});
                 },
-                setArticleDeleteState: function (guid, isDeleted) {
+                setArticleDeleteState: function (guid, isDeleted, maxDeletedArticles) {
                     return apiPost('/api/articles/delete', {
                         guid: guid,
-                        isDeleted: isDeleted
+                        isDeleted: isDeleted,
+                        maxDeletedArticles: maxDeletedArticles
                     });
                 },
                 deleteArticleForever: function (guid) {
@@ -493,10 +495,16 @@
                 emptyTrash: function () {
                     return apiPost('/api/articles/empty-trash', {});
                 },
-                cleanArticles: function (feedUrls, olderThanTime) {
+                enforceTrashLimit: function (maxDeletedArticles) {
+                    return apiPost('/api/articles/enforce-trash-limit', {
+                        maxDeletedArticles: maxDeletedArticles
+                    });
+                },
+                cleanArticles: function (feedUrls, olderThanTime, maxDeletedArticles) {
                     return apiPost('/api/articles/clean', {
                         feedUrls: feedUrls,
-                        olderThanTime: olderThanTime
+                        olderThanTime: olderThanTime,
+                        maxDeletedArticles: maxDeletedArticles
                     });
                 },
                 markAllAsRead: function (feedUrls, olderThanTime) {
@@ -521,10 +529,11 @@
                         feedUrl: feedUrl
                     });
                 },
-                pruneFeed: function (feedUrl, maxEntries) {
+                pruneFeed: function (feedUrl, maxEntries, excludePinnedFromCap) {
                     return apiPost('/api/articles/prune', {
                         feedUrl: feedUrl,
-                        maxEntries: maxEntries
+                        maxEntries: maxEntries,
+                        excludePinnedFromCap: Boolean(excludePinnedFromCap)
                     }).then(function (res) {
                         refreshDbSize();
                         return res;

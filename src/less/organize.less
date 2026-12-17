@@ -73,6 +73,8 @@
     display: flex;
     -webkit-align-items: center;
     align-items: center;
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
     gap: 0.65rem;
     -webkit-flex: 0 0 auto;
     flex: 0 0 auto;
@@ -80,6 +82,26 @@
 .organize__section-hint {
     font-size: 0.76rem;
     color: #8c8c8c;
+}
+.organize__sort-group {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    -webkit-align-items: center;
+    align-items: center;
+    gap: 0.32rem;
+}
+.organize__sort-label {
+    font-size: 0.76rem;
+    color: #6f6f6f;
+    font-weight: 600;
+}
+.organize__sort-select {
+    font-size: 0.78rem;
+    padding: 0.24rem 0.45rem;
+    color: #2c2c2c;
+    background: #ffffff;
+    border: 1px solid #d0d0d0;
+    border-radius: 0.3rem;
 }
 
 .organize__empty {
@@ -119,6 +141,21 @@
     th.organize__col-actions {
         text-align: right;
     }
+    th.organize__th-sortable {
+        cursor: pointer;
+        user-select: none;
+        &:hover {
+            color: #1f1a1d;
+        }
+    }
+    th.organize__th-sortable--active {
+        color: #14747e;
+    }
+}
+.organize__sort-arrow {
+    font-size: 0.6rem;
+    margin-left: 0.22rem;
+    vertical-align: middle;
 }
 .organize__table-row {
     border-bottom: 1px solid #eeeeee;
@@ -156,6 +193,26 @@
     object-fit: cover;
     -webkit-flex: 0 0 auto;
     flex: 0 0 auto;
+    &.favicon-squircle {
+        padding: 3px;
+        border-radius: 28%;
+        object-fit: contain;
+    }
+}
+.organize__feed-alert-icon {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    -webkit-align-items: center;
+    align-items: center;
+    -webkit-justify-content: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
+    svg {
+        display: block;
+    }
 }
 .organize__feed-monogram {
     display: -webkit-inline-flex;
@@ -475,10 +532,23 @@
     display: flex;
     -webkit-align-items: center;
     align-items: center;
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
     gap: 0.35rem;
     border-bottom: 1px solid #e6e6e6;
     margin-bottom: 1.5rem;
-    overflow-x: auto;
+    overflow: visible;
+}
+@media (max-width: 600px) {
+    .manage__tabs {
+        -webkit-flex-wrap: nowrap;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+    .manage__tab {
+        margin-bottom: 0;
+    }
 }
 .manage__tab {
     display: -webkit-inline-flex;

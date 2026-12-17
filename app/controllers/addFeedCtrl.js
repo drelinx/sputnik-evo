@@ -56,7 +56,6 @@ function AddFeedCtrl($scope, $location, feedsService, net, feedParser) {
         { label: '72 hours', value: '4320' },
         { label: '1 week', value: '10080' },
         { label: '1 month', value: '43200' },
-        { label: 'manual refresh', value: '0' },
         { label: 'custom', value: 'custom' }
     ];
     

@@ -69,8 +69,215 @@ body {
     overflow-x: hidden;
 }
 ng-view {
+    position: relative;
+    z-index: 1;
     display: block;
     height: 100%;
+}
+
+.app-backdrop {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    isolation: isolate;
+}
+.app-backdrop__blur-layer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    transition: filter 0.3s ease, transform 0.3s ease;
+}
+.app-backdrop__img {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background-image: url('../images/bg.jpg');
+    background-size: cover;
+    background-position: center center;
+    background-repeat: no-repeat;
+    transition: filter 0.3s ease;
+}
+.app-backdrop__tint {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: linear-gradient(180deg, fade(#000000, 12%) 0%, fade(#000000, 6%) 60%, fade(#000000, 14%) 100%);
+    transition: background 0.3s ease, opacity 0.3s ease;
+}
+.app-backdrop__effect {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+}
+.app-backdrop--overlay-scanlines {
+    .app-backdrop__effect {
+        opacity: 1;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='2' width='4' height='0.55' fill='%23000000' fill-opacity='0.14'/%3E%3C/svg%3E");
+        background-repeat: repeat;
+        background-size: 4px 4px;
+    }
+}
+.app-backdrop--overlay-diagonal-scanlines {
+    .app-backdrop__effect {
+        opacity: 1;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect x='3' y='0' width='1' height='1' fill='%23000000' fill-opacity='0.14'/%3E%3Crect x='2' y='1' width='1' height='1' fill='%23000000' fill-opacity='0.14'/%3E%3Crect x='1' y='2' width='1' height='1' fill='%23000000' fill-opacity='0.14'/%3E%3Crect x='0' y='3' width='1' height='1' fill='%23000000' fill-opacity='0.14'/%3E%3C/svg%3E");
+        background-repeat: repeat;
+        background-size: 4px 4px;
+    }
+}
+.app-backdrop--overlay-blur {
+    .app-backdrop__blur-layer {
+        filter: blur(8px);
+        transform: scale(1.045);
+    }
+}
+.app-backdrop--overlay-pixel-matrix {
+    .app-backdrop__effect {
+        opacity: 1;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='6' height='1' fill='%23000000' fill-opacity='0.09'/%3E%3Crect x='0' y='5' width='6' height='1' fill='%23000000' fill-opacity='0.09'/%3E%3Crect x='0' y='1' width='1' height='4' fill='%23000000' fill-opacity='0.09'/%3E%3Crect x='5' y='1' width='1' height='4' fill='%23000000' fill-opacity='0.09'/%3E%3C/svg%3E");
+        background-repeat: repeat;
+        background-size: 6px 6px;
+    }
+}
+.app-backdrop--overlay-droplets {
+    .app-backdrop__effect {
+        opacity: 1;
+        background-image: url('../images/overlay-droplets-a.svg'), url('../images/overlay-droplets-b.svg');
+        background-repeat: repeat, repeat;
+        background-size: 337px 337px, 211px 211px;
+    }
+}
+.app-backdrop--match-palette {
+    .app-backdrop__img {
+        filter: grayscale(1) brightness(0.84) contrast(1.06);
+    }
+    .app-backdrop__tint {
+        mix-blend-mode: color;
+    }
+    &.backdrop-surface--paper {
+        .app-backdrop__img {
+            filter: grayscale(0.92) brightness(0.84) contrast(1.05);
+        }
+        .app-backdrop__tint {
+            background: #237480;
+            opacity: 0.72;
+        }
+    }
+    &.backdrop-surface--grayscale {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.8) contrast(1.08);
+        }
+        .app-backdrop__tint {
+            mix-blend-mode: normal;
+            background: fade(#181818, 18%);
+        }
+    }
+    &.backdrop-surface--sepia {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.84) contrast(1.05);
+        }
+        .app-backdrop__tint {
+            background: #8c6d46;
+            opacity: 0.85;
+        }
+    }
+    &.backdrop-surface--mint-fresh {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.84) contrast(1.06);
+        }
+        .app-backdrop__tint {
+            background: #21825e;
+            opacity: 0.86;
+        }
+    }
+    &.backdrop-surface--cherry-bloom {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.84) contrast(1.06);
+        }
+        .app-backdrop__tint {
+            background: #a83c5e;
+            opacity: 0.86;
+        }
+    }
+    &.backdrop-surface--blue-cooler {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.86) contrast(1.05);
+        }
+        .app-backdrop__tint {
+            background: #2a6db8;
+            opacity: 0.88;
+        }
+    }
+    &.backdrop-surface--night {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.62) contrast(1.1);
+        }
+        .app-backdrop__tint {
+            background: #5b4885;
+            opacity: 0.92;
+        }
+    }
+    &.backdrop-surface--phosphor {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.56) contrast(1.14);
+        }
+        .app-backdrop__tint {
+            background: #257a34;
+            opacity: 0.94;
+        }
+    }
+    &.backdrop-surface--orange-phosphor {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.58) contrast(1.14);
+        }
+        .app-backdrop__tint {
+            background: #a85f1b;
+            opacity: 0.94;
+        }
+    }
+    &.backdrop-surface--blue-terminal {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.56) contrast(1.14);
+        }
+        .app-backdrop__tint {
+            background: #1d5794;
+            opacity: 0.94;
+        }
+    }
+    &.backdrop-surface--redshift {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.58) contrast(1.12);
+        }
+        .app-backdrop__tint {
+            background: #87313b;
+            opacity: 0.92;
+        }
+    }
+    &.backdrop-surface--cappuccino {
+        .app-backdrop__img {
+            filter: grayscale(1) brightness(0.62) contrast(1.1);
+        }
+        .app-backdrop__tint {
+            background: #735036;
+            opacity: 0.9;
+        }
+    }
 }
 
 a {
@@ -104,6 +311,8 @@ h1 {
     display: -webkit-flex;
     width: 100%;
     height: 100%;
+    box-sizing: border-box;
+    padding-right: 110px;
     .column-one {
         width: 18.5rem;
         height: 100%;
@@ -126,13 +335,18 @@ h1 {
             display: flex;
             -webkit-flex-direction: column;
             flex-direction: column;
-            overflow: hidden;
+            overflow: visible;
         }
         &.column-two--wide {
             -webkit-flex: 1 1 auto;
             flex: 1 1 auto;
             max-width: none !important;
         }
+    }
+}
+@media (max-width: 720px) {
+    .two-columns {
+        padding-right: 42px;
     }
 }
 .column-flex {
@@ -685,6 +899,65 @@ button {
         .settings__hint {
             color: #939bb0;
         }
+        .settings-bg__mode-card {
+            background: #232733;
+            border-color: #363c4f;
+            color: #dce1eb;
+            &:hover {
+                border-color: #4f5973;
+                background: #272c3a;
+            }
+        }
+        .settings-bg__mode-card--active {
+            background: #1e2d3b;
+            border-color: #18b1ad;
+        }
+        .settings-bg__mode-desc {
+            color: #939bb0;
+        }
+        .settings-bg__panel {
+            background: #232733;
+            border-color: #363c4f;
+        }
+        .settings-bg__preset {
+            background: #1c1f29;
+            border-color: #363c4f;
+            color: #dce1eb;
+            &:hover {
+                border-color: #5cc7d1;
+            }
+        }
+        .settings-bg__preset--active {
+            border-color: #18b1ad;
+            box-shadow: 0 0 0 2px fade(#18b1ad, 30%);
+        }
+        .settings-bg__preset-sub {
+            color: #939bb0;
+        }
+        .settings-bg__upload-btn {
+            color: #dce1eb;
+            background-image: linear-gradient(to bottom, #303647, #252936);
+            box-shadow: inset 0 0 0.2rem #101218;
+            &:hover {
+                color: #ffffff;
+            }
+        }
+        .settings-bg__id-badge {
+            background: #17343a;
+            border-color: #27646d;
+            color: #8fe8ef;
+        }
+        .settings-bg__date-badge {
+            background: #2b3040;
+            border-color: #3f465c;
+            color: #c7d0e3;
+        }
+        .settings-bg__error {
+            color: #f07185;
+        }
+        .settings-bg__notice {
+            color: #66d9b5;
+        }
 
         // Add feed
         .add-feed__error {
@@ -787,6 +1060,20 @@ button {
         .organize__table th {
             color: #939bb0;
             border-bottom-color: #2f3444;
+        }
+        .organize__table th.organize__th-sortable:hover {
+            color: #eef1f7;
+        }
+        .organize__table th.organize__th-sortable--active {
+            color: #5cc7d1;
+        }
+        .organize__sort-label {
+            color: #939bb0;
+        }
+        .organize__sort-select {
+            background: #14161d;
+            color: #eef1f7;
+            border-color: #3a4052;
         }
         .organize__table-row {
             border-bottom-color: #292e3d;

@@ -37,22 +37,18 @@
         <h1>Settings</h1>
         
         <div class="settings__section">
-            <h2>Feeds &amp; Updates</h2>
-            <p>
-                <label>
-                    <input type="checkbox" ng-model="config.autoUpdateOnStartup"/>
-                    Automatically update feeds at startup
-                </label>
-            </p>
-        </div>
-        
-        <div class="settings__section">
-            <h2>Reading</h2>
+            <h2>Reading &amp; Updates</h2>
             <p>
                 Show 
                 <input type="number" ng-model="config.articlesPerPage" min="1" max="100"
                        class="numeric-stepper"/>
                 articles per page.
+            </p>
+            <p>
+                Scroll
+                <input type="number" ng-model="config.scrollLinesPerJump" min="1" max="100"
+                       class="numeric-stepper"/>
+                lines with the Page Up / Page Down buttons.
             </p>
             <p>
                 <label>
@@ -62,8 +58,8 @@
             </p>
             <p>
                 <label>
-                    <input type="checkbox" ng-model="config.saveArticleOnTag"/>
-                    When tagging an article it is also saved
+                    <input type="checkbox" ng-model="config.autoUpdateOnStartup"/>
+                    Automatically update feeds at startup
                 </label>
             </p>
         </div>
@@ -71,10 +67,30 @@
         <div class="settings__section">
             <h2>Hard disk space</h2>
             <p>
-                Delete articles older than
+                <label>
+                    <input type="checkbox" ng-model="config.deleteOldArticles"/>
+                    Delete articles older than
+                </label>
                 <input type="number" ng-model="config.keepArticlesForMonths" min="1" max="100"
+                       ng-disabled="!config.deleteOldArticles"
                        class="numeric-stepper"/>
                 months.
+            </p>
+            <p>
+                <label>
+                    <input type="checkbox" ng-model="config.limitDeletedArticles"/>
+                    Limit deleted items in Recycle Bin to
+                </label>
+                <input type="number" ng-model="config.maxDeletedArticles" min="1" max="10000"
+                       ng-disabled="!config.limitDeletedArticles"
+                       class="numeric-stepper"/>
+                articles.
+            </p>
+            <p>
+                <label>
+                    <input type="checkbox" ng-model="config.saveArticleOnTag"/>
+                    When tagging an article it is also saved
+                </label>
             </p>
             <p>
                 <label>
@@ -88,6 +104,163 @@
                     Keep saved articles forever
                 </label>
             </p>
+            <p>
+                <label>
+                    <input type="checkbox" ng-model="config.excludePinnedFromFeedCap"/>
+                    Keep saved and tagged articles outside each feed's article cap
+                </label>
+                <span class="settings__hint  settings__option-note">
+                    *Saved/tagged item do not count toward a feed's maximum articles limit.
+                </span>
+            </p>
+        </div>
+        
+        <div class="settings__section">
+            <h2>Background</h2>
+            <p class="settings__hint">
+                Customize the backdrop image shown behind the sidebar and app workspace.
+            </p>
+            
+            <div class="settings-bg__modes">
+                <label class="settings-bg__mode-card"
+                       ng-class="{'settings-bg__mode-card--active': config.backgroundMode == 'default'}">
+                    <input type="radio" name="bgMode" ng-checked="config.backgroundMode == 'default'" ng-click="selectBackgroundMode('default')"/>
+                    <div>
+                        <strong>Original default</strong>
+                        <div class="settings-bg__mode-desc">Sputnik's classic geometric backdrop</div>
+                    </div>
+                </label>
+                
+                <label class="settings-bg__mode-card"
+                       ng-class="{'settings-bg__mode-card--active': config.backgroundMode == 'preset'}">
+                    <input type="radio" name="bgMode" ng-checked="config.backgroundMode == 'preset'" ng-click="selectBackgroundMode('preset')"/>
+                    <div>
+                        <strong>Theme collection</strong>
+                        <div class="settings-bg__mode-desc">Curated images inspired by the reading themes</div>
+                    </div>
+                </label>
+                
+                <label class="settings-bg__mode-card"
+                       ng-class="{'settings-bg__mode-card--active': config.backgroundMode == 'custom'}">
+                    <input type="radio" name="bgMode" ng-checked="config.backgroundMode == 'custom'" ng-click="selectBackgroundMode('custom')"/>
+                    <div>
+                        <strong>Custom image or URL</strong>
+                        <div class="settings-bg__mode-desc">Upload your own image or load one by URL</div>
+                    </div>
+                </label>
+                
+                <label class="settings-bg__mode-card"
+                       ng-class="{'settings-bg__mode-card--active': config.backgroundMode == 'peapix'}">
+                    <input type="radio" name="bgMode" ng-checked="config.backgroundMode == 'peapix'" ng-click="selectBackgroundMode('peapix')"/>
+                    <div>
+                        <strong>Image of the day</strong>
+                        <div class="settings-bg__mode-desc">Daily Bing wallpaper via Peapix API</div>
+                    </div>
+                </label>
+            </div>
+            
+            <div ng-if="config.backgroundMode == 'preset'" class="settings-bg__panel">
+                <div class="settings-bg__presets-grid">
+                    <a ng-repeat="preset in backgroundPresets track by preset.id"
+                       class="settings-bg__preset"
+                       ng-class="{'settings-bg__preset--active': config.backgroundPresetId == preset.id}"
+                       ng-click="selectBackgroundPreset(preset)"
+                       title="{{preset.label}} ({{preset.themeHint}})">
+                        <span class="settings-bg__preset-thumb" ng-style="{'background-image': 'url(' + preset.url + ')'}"></span>
+                        <span class="settings-bg__preset-title">{{preset.label}}</span>
+                        <span class="settings-bg__preset-sub">{{preset.themeHint}}</span>
+                    </a>
+                </div>
+            </div>
+            
+            <div ng-if="config.backgroundMode == 'custom'" class="settings-bg__panel">
+                <div class="settings-bg__custom-row">
+                    <label class="settings-bg__upload-btn">
+                        <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" sputnik-file-change="onBackgroundFileSelected($files)" />
+                        <span>Upload image...</span>
+                    </label>
+                    <span class="settings__hint">JPG, PNG, WebP, or GIF up to 8 MB</span>
+                </div>
+                <div class="settings-bg__url-row">
+                    <input type="text"
+                           class="settings-bg__url-input"
+                           ng-model="customUrlInput"
+                           placeholder="https://example.com/background.jpg" />
+                    <button type="button" class="inputty" ng-disabled="customBusy" ng-click="applyCustomBackgroundUrl()">
+                        {{customBusy ? 'Loading...' : 'Apply URL'}}
+                    </button>
+                    <button type="button" class="inputty" ng-if="config.backgroundCustomUrl" ng-click="clearCustomBackground()">
+                        Clear
+                    </button>
+                </div>
+                <p class="settings-bg__tile-toggle">
+                    <label>
+                        <input type="checkbox" ng-model="config.backgroundCustomTile"/>
+                        Tile image (for small wallpapers or tileable texture patterns)
+                    </label>
+                </p>
+                <div ng-if="customError" class="settings-bg__error">{{customError}}</div>
+                <div ng-if="customNotice" class="settings-bg__notice">{{customNotice}}</div>
+                <div ng-if="config.backgroundCustomUrl" class="settings-bg__preview-row">
+                    <div class="settings-bg__preview-thumb" ng-style="getCustomPreviewStyle()"></div>
+                    <div class="settings-bg__preview-meta">
+                        <div><strong>Active custom image</strong></div>
+                        <div class="settings-bg__preview-source">{{config.backgroundCustomSource == 'upload' ? 'Uploaded file' : config.backgroundCustomUrl}}</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div ng-if="config.backgroundMode == 'peapix'" class="settings-bg__panel">
+                <div class="settings-bg__peapix-controls">
+                    <label>Region:
+                        <select ng-model="config.backgroundPeapixCountry"
+                                ng-options="c.code as c.label for c in peapixCountries"
+                                ng-change="onPeapixCountryChange()"></select>
+                    </label>
+                    <button type="button" class="inputty" ng-disabled="peapixLoading" ng-click="loadPeapixToday(true)">
+                        {{peapixLoading ? 'Refreshing...' : 'Refresh today\'s image'}}
+                    </button>
+                </div>
+                <div ng-if="peapixError" class="settings-bg__error">{{peapixError}}</div>
+                <div ng-if="config.backgroundPeapix && config.backgroundPeapix.fullUrl" class="settings-bg__preview-row">
+                    <img class="settings-bg__preview-img"
+                         ng-src="{{config.backgroundPeapix.thumbUrl || config.backgroundPeapix.fullUrl}}"
+                         alt="{{config.backgroundPeapix.title}}"
+                         referrerpolicy="no-referrer" />
+                    <div class="settings-bg__preview-meta">
+                        <div class="settings-bg__peapix-badges">
+                            <span class="settings-bg__id-badge">Image ID: {{config.backgroundPeapix.id}}</span>
+                            <span class="settings-bg__date-badge">{{config.backgroundPeapix.date}}</span>
+                        </div>
+                        <div class="settings-bg__peapix-title">{{config.backgroundPeapix.title}}</div>
+                        <div class="settings__hint" ng-if="config.backgroundPeapix.copyright">{{config.backgroundPeapix.copyright}}</div>
+                    </div>
+                </div>
+                <div class="settings__hint  settings-bg__peapix-note">
+                    *Only US and Japan are listed because other Bing regions share the same daily photo; Japan occasionally displays a different image due to its earlier time zone rollover.
+                </div>
+            </div>
+            
+            <p class="settings-bg__palette-match">
+                <label>
+                    <input type="checkbox" ng-model="config.backgroundMatchTheme"/>
+                    Match background image with the active reading theme palette
+                    <span class="settings__hint"> (currently: {{getActiveThemeLabel()}})</span>
+                </label>
+            </p>
+            
+            <div class="settings-bg__overlay-block">
+                <p class="settings-bg__overlay-row">
+                    <label class="settings-bg__overlay-label">
+                        <input type="checkbox" ng-model="config.backgroundOverlayEnabled"/>
+                        Add overlay effect
+                    </label>
+                    <select class="settings-bg__overlay-select"
+                            ng-model="config.backgroundOverlayType"
+                            ng-options="opt.value as opt.label for opt in backgroundOverlayOptions"
+                            ng-disabled="!config.backgroundOverlayEnabled"></select>
+                </p>
+            </div>
         </div>
         
         <div class="settings__section">

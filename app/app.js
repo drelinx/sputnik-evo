@@ -54,3 +54,19 @@ sputnik.config(function ($provide, $routeProvider) {
         templateUrl: 'views/about/main.html'
     });
 });
+
+sputnik.directive('sputnikFileChange', function ($parse) {
+    return {
+        restrict: 'A',
+        link: function (scope, element, attrs) {
+            var handler = $parse(attrs.sputnikFileChange);
+            element.on('change', function (event) {
+                var files = event.target && event.target.files;
+                scope.$apply(function () {
+                    handler(scope, { $files: files, $event: event });
+                });
+                event.target.value = '';
+            });
+        }
+    };
+});
