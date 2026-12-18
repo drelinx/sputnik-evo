@@ -30,14 +30,19 @@ fs.mkdirSync(backgroundsDir, { recursive: true });
 
 let store = {
     articles: [],
-    tags: []
+    tags: [],
+    rules: []
 };
 
 if (fs.existsSync(articlesDbFile)) {
     try {
         const parsed = JSON.parse(fs.readFileSync(articlesDbFile, 'utf8'));
         if (Array.isArray(parsed.articles) && Array.isArray(parsed.tags)) {
-            store = parsed;
+            store = {
+                articles: parsed.articles,
+                tags: parsed.tags,
+                rules: Array.isArray(parsed.rules) ? parsed.rules : []
+            };
         }
     } catch (err) {
         console.warn('Could not load existing articles.json, starting fresh:', err.message);
@@ -1298,8 +1303,270 @@ async function resolveArticleContentForEntry(incoming, entryContentMode) {
     return baseHtml;
 }
 
+//---------------------------------------------------------
+// Incoming Content Rules Engine
+//---------------------------------------------------------
+
+const VALID_RULE_FIELDS = new Set(['any', 'title', 'content', 'author', 'link']);
+const VALID_RULE_OPERATORS = new Set(['contains', 'not_contains', 'equals', 'not_equals', 'starts_with', 'ends_with', 'regex']);
+const VALID_SCOPE_TYPES = new Set(['all', 'category', 'feed']);
+
+function stripHtmlPlainText(html) {
+    return String(html || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, '\'')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function normalizeRuleCondition(raw) {
+    const cond = raw && typeof raw === 'object' ? raw : {};
+    const field = VALID_RULE_FIELDS.has(cond.field) ? cond.field : 'any';
+    const operator = VALID_RULE_OPERATORS.has(cond.operator) ? cond.operator : 'contains';
+    const value = (cond.value === null || cond.value === undefined) ? '' : String(cond.value).trim().slice(0, 500);
+    return {
+        field,
+        operator,
+        value,
+        caseSensitive: Boolean(cond.caseSensitive)
+    };
+}
+
+function normalizeRulePayload(raw, existingRule) {
+    const body = raw && typeof raw === 'object' ? raw : {};
+    const name = body.name ? String(body.name).trim().slice(0, 120) : '';
+    if (!name) {
+        return { error: 'Rule name is required' };
+    }
+    const scopeType = VALID_SCOPE_TYPES.has(body.scopeType) ? body.scopeType : 'all';
+    const scopeValue = (scopeType === 'all' || body.scopeValue === null || body.scopeValue === undefined)
+        ? ''
+        : String(body.scopeValue).trim().slice(0, 500);
+    if (scopeType !== 'all' && !scopeValue) {
+        return { error: scopeType === 'category' ? 'Please choose a folder' : 'Please choose a feed' };
+    }
+
+    const matchMode = body.matchMode === 'any' ? 'any' : 'all';
+    const rawConditions = Array.isArray(body.conditions) ? body.conditions : [];
+    const conditions = rawConditions.map(normalizeRuleCondition).filter((c) => c.value.length > 0);
+    if (conditions.length === 0) {
+        return { error: 'Add at least one non-empty condition' };
+    }
+
+    for (const cond of conditions) {
+        if (cond.operator === 'regex') {
+            try {
+                new RegExp(cond.value, cond.caseSensitive ? '' : 'i');
+            } catch (e) {
+                return { error: 'Invalid regular expression: ' + e.message };
+            }
+        }
+    }
+
+    const rawActions = body.actions && typeof body.actions === 'object' ? body.actions : {};
+    const pointsParsed = parseInt(rawActions.points, 10);
+    const points = (Number.isFinite(pointsParsed) && pointsParsed >= 1 && pointsParsed <= 5) ? pointsParsed : 0;
+    const tagId = rawActions.tagId ? String(rawActions.tagId).trim() : '';
+
+    const actions = {
+        markRead: Boolean(rawActions.markRead),
+        save: Boolean(rawActions.save),
+        moveToTrash: Boolean(rawActions.moveToTrash),
+        playSound: Boolean(rawActions.playSound),
+        desktopNotification: Boolean(rawActions.desktopNotification),
+        tagId,
+        points
+    };
+
+    if (!actions.markRead && !actions.save && !actions.moveToTrash && !actions.playSound && !actions.desktopNotification && !actions.tagId && actions.points === 0) {
+        return { error: 'Select at least one action to apply' };
+    }
+
+    const now = Date.now();
+    return {
+        rule: {
+            id: existingRule ? existingRule.id : generateId(),
+            name,
+            enabled: body.enabled !== false,
+            scopeType,
+            scopeValue,
+            matchMode,
+            conditions,
+            actions,
+            matchCount: existingRule && typeof existingRule.matchCount === 'number' ? existingRule.matchCount : 0,
+            lastMatchedAt: existingRule && typeof existingRule.lastMatchedAt === 'number' ? existingRule.lastMatchedAt : null,
+            createdAt: existingRule && typeof existingRule.createdAt === 'number' ? existingRule.createdAt : now,
+            updatedAt: now
+        }
+    };
+}
+
+function getArticleConditionHaystack(doc, field) {
+    const title = String(doc.title || '');
+    const author = String(doc.author || '');
+    const link = String(doc.link || '');
+    switch (field) {
+        case 'title':
+            return title;
+        case 'author':
+            return author;
+        case 'link':
+            return link;
+        case 'content':
+            return stripHtmlPlainText(doc.content);
+        case 'any':
+        default:
+            return title + ' ' + stripHtmlPlainText(doc.content) + ' ' + author;
+    }
+}
+
+function articleMatchesCondition(doc, cond) {
+    const rawTarget = getArticleConditionHaystack(doc, cond.field);
+    const needleRaw = String(cond.value || '');
+    if (!needleRaw) {
+        return false;
+    }
+    if (cond.operator === 'regex') {
+        try {
+            const re = new RegExp(needleRaw, cond.caseSensitive ? '' : 'i');
+            return re.test(rawTarget);
+        } catch (e) {
+            return false;
+        }
+    }
+    const target = cond.caseSensitive ? rawTarget : rawTarget.toLowerCase();
+    const needle = cond.caseSensitive ? needleRaw : needleRaw.toLowerCase();
+    const trimmedTarget = target.trim();
+    const trimmedNeedle = needle.trim();
+    switch (cond.operator) {
+        case 'contains':
+            return target.indexOf(needle) !== -1;
+        case 'not_contains':
+            return target.indexOf(needle) === -1;
+        case 'equals':
+            return trimmedTarget === trimmedNeedle;
+        case 'not_equals':
+            return trimmedTarget !== trimmedNeedle;
+        case 'starts_with':
+            return trimmedTarget.indexOf(trimmedNeedle) === 0;
+        case 'ends_with':
+            return trimmedNeedle.length > 0 && trimmedTarget.endsWith(trimmedNeedle);
+        default:
+            return false;
+    }
+}
+
+function articleMatchesRule(doc, rule, feedCategory) {
+    if (!doc || !rule) {
+        return false;
+    }
+    if (rule.scopeType === 'feed' && rule.scopeValue) {
+        if (doc.feedUrl !== rule.scopeValue) {
+            return false;
+        }
+    } else if (rule.scopeType === 'category' && rule.scopeValue) {
+        if ((feedCategory || '') !== rule.scopeValue) {
+            return false;
+        }
+    }
+    const conditions = Array.isArray(rule.conditions) ? rule.conditions : [];
+    if (conditions.length === 0) {
+        return false;
+    }
+    if (rule.matchMode === 'any') {
+        return conditions.some((c) => articleMatchesCondition(doc, c));
+    }
+    return conditions.every((c) => articleMatchesCondition(doc, c));
+}
+
+function applyRuleActionsToDoc(doc, rule, now) {
+    const actions = rule.actions || {};
+    let changed = false;
+    let trashed = false;
+
+    if (actions.markRead && !doc.isRead) {
+        doc.isRead = true;
+        changed = true;
+    }
+    if (actions.save && !doc.isSaved) {
+        doc.isSaved = true;
+        doc.savedAt = doc.savedAt || now;
+        changed = true;
+    }
+    if (actions.tagId) {
+        const tagExists = store.tags.some((t) => t._id === actions.tagId);
+        if (tagExists) {
+            if (!Array.isArray(doc.tags)) {
+                doc.tags = [];
+            }
+            if (!doc.tags.includes(actions.tagId)) {
+                doc.tags.push(actions.tagId);
+                changed = true;
+            }
+        }
+    }
+    if (typeof actions.points === 'number' && actions.points >= 1 && actions.points <= 5) {
+        if (doc.points !== actions.points) {
+            doc.points = actions.points;
+            changed = true;
+        }
+    }
+    if (actions.moveToTrash && !doc.isDeleted) {
+        doc.isDeleted = true;
+        doc.deletedAt = now;
+        changed = true;
+        trashed = true;
+    }
+
+    rule.matchCount = (typeof rule.matchCount === 'number' ? rule.matchCount : 0) + 1;
+    rule.lastMatchedAt = now;
+    return {
+        changed,
+        trashed,
+        playSound: Boolean(actions.playSound),
+        desktopNotification: Boolean(actions.desktopNotification),
+        ruleName: rule.name || 'Rule'
+    };
+}
+
+function evaluateRulesForNewArticle(doc, feedCategory, now) {
+    const rules = Array.isArray(store.rules) ? store.rules : [];
+    let matched = false;
+    let trashed = false;
+    let playSound = false;
+    let desktopNotification = false;
+    const matchedRuleNames = [];
+    for (const rule of rules) {
+        if (!rule || !rule.enabled) {
+            continue;
+        }
+        if (articleMatchesRule(doc, rule, feedCategory)) {
+            matched = true;
+            const res = applyRuleActionsToDoc(doc, rule, now);
+            if (res.trashed) {
+                trashed = true;
+            }
+            if (res.playSound) {
+                playSound = true;
+            }
+            if (res.desktopNotification) {
+                desktopNotification = true;
+            }
+            if (res.ruleName) {
+                matchedRuleNames.push(res.ruleName);
+            }
+        }
+    }
+    return { matched, trashed, playSound, desktopNotification, matchedRuleNames };
+}
+
 app.post('/api/articles/digest', async (req, res) => {
-    const { feedUrl, articles, maxEntries, entryContentMode, excludePinnedFromCap } = req.body || {};
+    const { feedUrl, feedCategory, articles, maxEntries, entryContentMode, excludePinnedFromCap, maxDeletedArticles } = req.body || {};
     if (!feedUrl || !Array.isArray(articles) || articles.length === 0) {
         return res.status(400).json({ error: 'No articles to digest' });
     }
@@ -1355,6 +1622,14 @@ app.post('/api/articles/digest', async (req, res) => {
 
     const digestBaseNow = Date.now();
     let addedOffset = 0;
+    let newCount = 0;
+    let rulesMatchedCount = 0;
+    let rulesTrashedAny = false;
+    const ruleEffects = {
+        playSound: false,
+        desktopNotification: false,
+        matchedArticles: []
+    };
 
     for (const incoming of incomingList) {
         const guid = getGuid(incoming);
@@ -1391,6 +1666,7 @@ app.post('/api/articles/digest', async (req, res) => {
                 isAbandoned: false
             };
             addedOffset += 1;
+            newCount += 1;
 
             if (Array.isArray(incoming.enclosures) && incoming.enclosures.length > 0) {
                 const enclosures = [];
@@ -1402,6 +1678,27 @@ app.post('/api/articles/digest', async (req, res) => {
                 if (enclosures.length > 0) {
                     art.enclosures = enclosures;
                 }
+            }
+
+            const ruleOutcome = evaluateRulesForNewArticle(art, feedCategory || '', digestBaseNow);
+            if (ruleOutcome.matched) {
+                rulesMatchedCount += 1;
+                if (ruleOutcome.playSound) {
+                    ruleEffects.playSound = true;
+                }
+                if (ruleOutcome.desktopNotification) {
+                    ruleEffects.desktopNotification = true;
+                    if (ruleEffects.matchedArticles.length < 10) {
+                        ruleEffects.matchedArticles.push({
+                            title: art.title || 'Untitled',
+                            feedUrl: art.feedUrl,
+                            ruleNames: ruleOutcome.matchedRuleNames
+                        });
+                    }
+                }
+            }
+            if (ruleOutcome.trashed) {
+                rulesTrashedAny = true;
             }
 
             store.articles.push(art);
@@ -1420,8 +1717,12 @@ app.post('/api/articles/digest', async (req, res) => {
         });
     }
 
+    if (rulesTrashedAny && typeof maxDeletedArticles === 'number') {
+        enforceDeletedArticlesLimit(maxDeletedArticles);
+    }
+
     scheduleSave();
-    res.json({ ok: true });
+    res.json({ ok: true, newCount, rulesMatchedCount, ruleEffects });
 });
 
 function pruneArticlesForFeed(feedUrl, cap, options) {
@@ -1477,7 +1778,9 @@ app.post('/api/articles/query', (req, res) => {
     const onlyUnread = Boolean(opts.onlyUnread);
     const onlySaved = Boolean(opts.onlySaved);
     const onlyTagged = Boolean(opts.onlyTagged);
+    const onlyPoints = Boolean(opts.onlyPoints);
     const onlyDeleted = Boolean(opts.onlyDeleted);
+    const pointsFilter = opts.pointsFilter;
     const sinceTime = typeof opts.sinceTime === 'number' ? opts.sinceTime : null;
     const untilTime = typeof opts.untilTime === 'number' ? opts.untilTime : null;
     const search = opts.search ? String(opts.search).trim().toLowerCase() : '';
@@ -1510,6 +1813,19 @@ app.post('/api/articles/query', (req, res) => {
         if (onlyTagged && (!Array.isArray(doc.tags) || doc.tags.length === 0)) {
             return false;
         }
+        const docPoints = (typeof doc.points === 'number' && Number.isFinite(doc.points)) ? Math.max(0, Math.min(5, Math.round(doc.points))) : 0;
+        if (onlyPoints && docPoints < 1) {
+            return false;
+        }
+        if (pointsFilter === 'any') {
+            if (docPoints < 1) {
+                return false;
+            }
+        } else if (typeof pointsFilter === 'number' && pointsFilter >= 1 && pointsFilter <= 5) {
+            if (docPoints !== pointsFilter) {
+                return false;
+            }
+        }
         if (sinceTime !== null && doc.pubTime < sinceTime) {
             return false;
         }
@@ -1528,7 +1844,7 @@ app.post('/api/articles/query', (req, res) => {
     if (onlyDeleted) {
         docs.sort((a, b) => (b.deletedAt || b.pubTime || 0) - (a.deletedAt || a.pubTime || 0));
     } else {
-        const sortBy = (opts.sortBy === 'added' || opts.sortBy === 'author' || opts.sortBy === 'subject') ? opts.sortBy : 'published';
+        const sortBy = (opts.sortBy === 'added' || opts.sortBy === 'author' || opts.sortBy === 'subject' || opts.sortBy === 'points') ? opts.sortBy : 'published';
         const dir = opts.sortDir === 'asc' ? 1 : -1;
         const feedTitles = (opts.feedTitles && typeof opts.feedTitles === 'object') ? opts.feedTitles : {};
         docs.sort((a, b) => {
@@ -1545,6 +1861,10 @@ app.post('/api/articles/query', (req, res) => {
                 const subjA = String(a.title || '').trim();
                 const subjB = String(b.title || '').trim();
                 cmp = subjA.localeCompare(subjB, undefined, { sensitivity: 'base', numeric: true });
+            } else if (sortBy === 'points') {
+                const ptA = (typeof a.points === 'number' && Number.isFinite(a.points)) ? a.points : 0;
+                const ptB = (typeof b.points === 'number' && Number.isFinite(b.points)) ? b.points : 0;
+                cmp = ptA - ptB;
             } else {
                 const pa = Number(a.pubTime) || 0;
                 const pb = Number(b.pubTime) || 0;
@@ -1633,6 +1953,25 @@ app.post('/api/articles/note', (req, res) => {
     res.json({ ok: true, article: updated });
 });
 
+app.post('/api/articles/points', (req, res) => {
+    const { guid, points } = req.body || {};
+    const parsed = parseInt(points, 10);
+    const nextPoints = (Number.isFinite(parsed) && parsed >= 1) ? Math.min(5, parsed) : 0;
+    let updated = null;
+    for (const doc of store.articles) {
+        if (doc.guid === guid) {
+            if (nextPoints >= 1) {
+                doc.points = nextPoints;
+            } else {
+                delete doc.points;
+            }
+            updated = doc;
+        }
+    }
+    scheduleSave();
+    res.json({ ok: true, article: updated });
+});
+
 app.get('/api/articles/stats', (req, res) => {
     purgeExpiredTrash();
     const sinceTime = Date.now() - (30 * 60 * 60 * 1000);
@@ -1641,6 +1980,7 @@ app.get('/api/articles/stats', (req, res) => {
     let totalUnread = 0;
     let totalSaved = 0;
     let totalTagged = 0;
+    let totalPoints = 0;
     let totalDeleted = 0;
     let todayCount = 0;
 
@@ -1664,6 +2004,9 @@ app.get('/api/articles/stats', (req, res) => {
         if (Array.isArray(doc.tags) && doc.tags.length > 0) {
             totalTagged += 1;
         }
+        if (typeof doc.points === 'number' && Number.isFinite(doc.points) && doc.points >= 1) {
+            totalPoints += 1;
+        }
         if (doc.pubTime >= sinceTime) {
             todayCount += 1;
         }
@@ -1675,6 +2018,7 @@ app.get('/api/articles/stats', (req, res) => {
         totalUnread,
         totalSaved,
         totalTagged,
+        totalPoints,
         totalDeleted,
         todayCount
     });
@@ -1904,12 +2248,21 @@ app.post('/api/articles/clean', (req, res) => {
     const feedUrls = Array.isArray(req.body && req.body.feedUrls) ? req.body.feedUrls : [];
     const olderThanTime = (req.body && typeof req.body.olderThanTime === 'number') ? req.body.olderThanTime : null;
     const maxDeletedArticles = req.body ? req.body.maxDeletedArticles : null;
+    const keepTagged = Boolean(req.body && req.body.keepTagged);
+    const keepSaved = Boolean(req.body && req.body.keepSaved);
     const urlSet = new Set(feedUrls);
     const now = Date.now();
     let cleanedCount = 0;
+    let preservedCount = 0;
     for (const doc of store.articles) {
         if (!doc.isDeleted && urlSet.has(doc.feedUrl)) {
             if (olderThanTime === null || doc.pubTime < olderThanTime) {
+                const isTagged = Array.isArray(doc.tags) && doc.tags.length > 0;
+                const isSaved = Boolean(doc.isSaved);
+                if ((keepTagged && isTagged) || (keepSaved && isSaved)) {
+                    preservedCount += 1;
+                    continue;
+                }
                 doc.isDeleted = true;
                 doc.deletedAt = now;
                 cleanedCount += 1;
@@ -1923,7 +2276,7 @@ app.post('/api/articles/clean', (req, res) => {
     if (cleanedCount > 0 || trimmedCount > 0) {
         scheduleSave();
     }
-    res.json({ ok: true, cleanedCount, trimmedCount });
+    res.json({ ok: true, cleanedCount, preservedCount, trimmedCount });
 });
 
 app.post('/api/articles/mark-all-read', (req, res) => {
@@ -2049,18 +2402,20 @@ app.get('/api/articles/db-size', (req, res) => {
 app.get('/api/articles/export-all', (req, res) => {
     res.json({
         articles: store.articles,
-        tags: store.tags
+        tags: store.tags,
+        rules: Array.isArray(store.rules) ? store.rules : []
     });
 });
 
 app.post('/api/workspace/restore', (req, res) => {
-    const { articles, tags } = req.body || {};
+    const { articles, tags, rules } = req.body || {};
     if (!Array.isArray(articles) || !Array.isArray(tags)) {
         return res.status(400).json({ error: 'Invalid workspace payload' });
     }
     store = {
         articles: articles,
-        tags: tags
+        tags: tags,
+        rules: Array.isArray(rules) ? rules : []
     };
     scheduleSave();
     res.json({ ok: true });
@@ -2182,7 +2537,8 @@ app.post('/api/workspace/seed-sample', (req, res) => {
 
     store = {
         articles: sampleArticles,
-        tags: sampleTags
+        tags: sampleTags,
+        rules: []
     };
     scheduleSave();
     res.json({
@@ -2286,6 +2642,265 @@ app.post('/api/articles/untag', (req, res) => {
         scheduleSave();
     }
     res.json(doc || null);
+});
+
+// Rules CRUD & Execution
+app.get('/api/rules', (req, res) => {
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    res.json(store.rules);
+});
+
+app.post('/api/rules', (req, res) => {
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    const parsed = normalizeRulePayload(req.body, null);
+    if (parsed.error) {
+        return res.status(400).json({ error: parsed.error });
+    }
+    store.rules.push(parsed.rule);
+    scheduleSave();
+    res.json(parsed.rule);
+});
+
+app.put('/api/rules/:id', (req, res) => {
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    const { id } = req.params;
+    const idx = store.rules.findIndex((r) => r.id === id);
+    if (idx === -1) {
+        return res.status(404).json({ error: 'Rule not found' });
+    }
+    const existing = store.rules[idx];
+    // Support quick enable/disable toggle without requiring full payload re-validation
+    if (req.body && Object.keys(req.body).length === 1 && typeof req.body.enabled === 'boolean') {
+        existing.enabled = req.body.enabled;
+        existing.updatedAt = Date.now();
+        scheduleSave();
+        return res.json(existing);
+    }
+    const parsed = normalizeRulePayload(req.body, existing);
+    if (parsed.error) {
+        return res.status(400).json({ error: parsed.error });
+    }
+    store.rules[idx] = parsed.rule;
+    scheduleSave();
+    res.json(parsed.rule);
+});
+
+app.delete('/api/rules/:id', (req, res) => {
+    const { id } = req.params;
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    const before = store.rules.length;
+    store.rules = store.rules.filter((r) => r.id !== id);
+    if (store.rules.length !== before) {
+        scheduleSave();
+    }
+    res.json({ ok: true });
+});
+
+app.post('/api/rules/import', (req, res) => {
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    const body = req.body;
+    const rawRules = Array.isArray(body) ? body : (body && Array.isArray(body.rules) ? body.rules : null);
+    if (!rawRules) {
+        return res.status(400).json({ error: 'Invalid rules JSON payload: expected a rules array' });
+    }
+    const mode = (body && body.mode === 'replace') ? 'replace' : 'merge';
+    const rawTagNames = (body && body.tagNamesById && typeof body.tagNamesById === 'object') ? body.tagNamesById : {};
+
+    const nextRules = mode === 'replace' ? [] : store.rules.slice();
+    let importedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    let tagsCreated = 0;
+
+    function resolveImportedTagId(sourceTagId) {
+        if (!sourceTagId) {
+            return '';
+        }
+        const byId = store.tags.find((t) => t._id === sourceTagId);
+        if (byId) {
+            return byId._id;
+        }
+        const hintName = rawTagNames[sourceTagId] ? String(rawTagNames[sourceTagId]).trim() : '';
+        if (hintName) {
+            const byName = store.tags.find((t) => t.name && t.name.toLowerCase() === hintName.toLowerCase());
+            if (byName) {
+                return byName._id;
+            }
+            const createdTag = {
+                _id: generateId(),
+                type: 'tag',
+                name: hintName,
+                colorIndex: pickNextTagColorIndex(store.tags)
+            };
+            store.tags.push(createdTag);
+            tagsCreated += 1;
+            return createdTag._id;
+        }
+        return '';
+    }
+
+    for (const item of rawRules) {
+        if (!item || typeof item !== 'object') {
+            skippedCount += 1;
+            continue;
+        }
+        const clone = JSON.parse(JSON.stringify(item));
+        if (clone.actions && clone.actions.tagId) {
+            clone.actions.tagId = resolveImportedTagId(String(clone.actions.tagId));
+        }
+
+        const existingIdx = (typeof item.id === 'string' && item.id)
+            ? nextRules.findIndex((r) => r.id === item.id)
+            : -1;
+        const existingRule = existingIdx !== -1 ? nextRules[existingIdx] : null;
+        const parsed = normalizeRulePayload(clone, existingRule);
+        if (parsed.error) {
+            skippedCount += 1;
+            continue;
+        }
+        if (typeof item.id === 'string' && item.id && !existingRule) {
+            parsed.rule.id = String(item.id).slice(0, 64);
+        }
+        if (typeof item.matchCount === 'number' && Number.isFinite(item.matchCount) && item.matchCount >= 0) {
+            parsed.rule.matchCount = Math.floor(item.matchCount);
+        }
+        if (typeof item.lastMatchedAt === 'number' && Number.isFinite(item.lastMatchedAt)) {
+            parsed.rule.lastMatchedAt = item.lastMatchedAt;
+        }
+
+        if (existingIdx !== -1) {
+            nextRules[existingIdx] = parsed.rule;
+            updatedCount += 1;
+        } else {
+            nextRules.push(parsed.rule);
+            importedCount += 1;
+        }
+    }
+
+    if (rawRules.length > 0 && importedCount === 0 && updatedCount === 0) {
+        return res.status(400).json({ error: 'No valid rules found in JSON file' });
+    }
+
+    store.rules = nextRules;
+    scheduleSave();
+    res.json({
+        ok: true,
+        importedCount,
+        updatedCount,
+        skippedCount,
+        tagsCreated,
+        totalRules: store.rules.length
+    });
+});
+
+app.post('/api/rules/run', (req, res) => {
+    if (!Array.isArray(store.rules)) {
+        store.rules = [];
+    }
+    const { ruleId, feedCategories, maxDeletedArticles } = req.body || {};
+    const categoryMap = (feedCategories && typeof feedCategories === 'object') ? feedCategories : {};
+    const targetRules = ruleId
+        ? store.rules.filter((r) => r.id === ruleId)
+        : store.rules.filter((r) => r && r.enabled);
+
+    if (ruleId && targetRules.length === 0) {
+        return res.status(404).json({ error: 'Rule not found' });
+    }
+
+    const now = Date.now();
+    let matchedCount = 0;
+    let updatedCount = 0;
+    let trashedCount = 0;
+    const affectedFeedUrls = new Set();
+    const ruleEffects = {
+        playSound: false,
+        desktopNotification: false,
+        matchedArticles: []
+    };
+
+    for (const doc of store.articles) {
+        if (!doc || doc.isDeleted) {
+            continue;
+        }
+        const feedCat = categoryMap[doc.feedUrl] || '';
+        let docMatched = false;
+        let docChanged = false;
+        let docTrashed = false;
+        let docNotify = false;
+        const docMatchedRuleNames = [];
+
+        for (const rule of targetRules) {
+            if (articleMatchesRule(doc, rule, feedCat)) {
+                docMatched = true;
+                const outcome = applyRuleActionsToDoc(doc, rule, now);
+                if (outcome.changed) {
+                    docChanged = true;
+                }
+                if (outcome.trashed) {
+                    docTrashed = true;
+                }
+                if (outcome.playSound) {
+                    ruleEffects.playSound = true;
+                }
+                if (outcome.desktopNotification) {
+                    ruleEffects.desktopNotification = true;
+                    docNotify = true;
+                }
+                if (outcome.ruleName) {
+                    docMatchedRuleNames.push(outcome.ruleName);
+                }
+            }
+        }
+
+        if (docMatched) {
+            matchedCount += 1;
+            if (docNotify && ruleEffects.matchedArticles.length < 10) {
+                ruleEffects.matchedArticles.push({
+                    title: doc.title || 'Untitled',
+                    feedUrl: doc.feedUrl,
+                    ruleNames: docMatchedRuleNames
+                });
+            }
+        }
+        if (docChanged) {
+            updatedCount += 1;
+            if (doc.feedUrl) {
+                affectedFeedUrls.add(doc.feedUrl);
+            }
+        }
+        if (docTrashed) {
+            trashedCount += 1;
+        }
+    }
+
+    let trimmedCount = 0;
+    if (trashedCount > 0 && typeof maxDeletedArticles === 'number') {
+        trimmedCount = enforceDeletedArticlesLimit(maxDeletedArticles);
+    }
+
+    if (matchedCount > 0 || updatedCount > 0 || trimmedCount > 0) {
+        scheduleSave();
+    }
+
+    res.json({
+        ok: true,
+        matchedCount,
+        updatedCount,
+        trashedCount,
+        trimmedCount,
+        affectedFeedUrls: Array.from(affectedFeedUrls),
+        ruleEffects
+    });
 });
 
 app.listen(PORT, HOST, () => {

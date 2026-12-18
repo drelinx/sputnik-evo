@@ -62,6 +62,23 @@
                     Automatically update feeds at startup
                 </label>
             </p>
+            <div class="settings__choice-row">
+                <span class="settings__choice-label">Points icon:</span>
+                <label class="settings__choice-option" ng-class="{'settings__choice-option--active': config.pointsIcon != 'heart'}">
+                    <input type="radio" name="pointsIcon" value="star" ng-model="config.pointsIcon"/>
+                    <svg class="points-icon  points-icon--star" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z"/>
+                    </svg>
+                    <span>Star</span>
+                </label>
+                <label class="settings__choice-option" ng-class="{'settings__choice-option--active': config.pointsIcon == 'heart'}">
+                    <input type="radio" name="pointsIcon" value="heart" ng-model="config.pointsIcon"/>
+                    <svg class="points-icon  points-icon--heart" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z"/>
+                    </svg>
+                    <span>Heart</span>
+                </label>
+            </div>
         </div>
         
         <div class="settings__section">
@@ -85,6 +102,12 @@
                        ng-disabled="!config.limitDeletedArticles"
                        class="numeric-stepper"/>
                 articles.
+            </p>
+            <p>
+                <label>
+                    <input type="checkbox" ng-model="config.saveArticleOnPoints"/>
+                    When giving points to an article it is also saved
+                </label>
             </p>
             <p>
                 <label>

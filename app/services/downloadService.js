@@ -307,6 +307,8 @@ sputnik.factory('downloadService', function ($rootScope, net, feedParser, config
                 }
                 feed.healthCheckedAt = nowTs;
                 $rootScope.$broadcast('feedHealthUpdated', feed);
+                digestOptions.feedCategory = feed.category || '';
+                digestOptions.maxDeletedArticles = config.limitDeletedArticles ? config.maxDeletedArticles : null;
                 if (typeof feed.maxEntries === 'number' && feed.maxEntries >= 1) {
                     digestOptions.maxEntries = feed.maxEntries;
                     digestOptions.excludePinnedFromCap = Boolean(config.excludePinnedFromFeedCap);

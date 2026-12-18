@@ -12,14 +12,18 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
     $scope.unreadAfterThisPage = 0;
     $scope.config = config;
     $scope.stats = articlesService.stats;
-    $scope.smartView = 'all'; // 'today' | 'unread' | 'saved' | 'trash' | 'all' | 'category'
+    $scope.smartView = 'all'; // 'today' | 'unread' | 'saved' | 'tagged' | 'points' | 'trash' | 'all' | 'category'
     $scope.onlyUnreadFilter = false;
     $scope.timeFilter = 'all'; // 'all' | 'week' | 'month'
     $scope.searchQuery = '';
     $scope.showTypographyMenu = false;
     $scope.showTimeMenu = false;
     $scope.showTagMenu = false;
+    $scope.showPointsMenu = false;
     $scope.showSortMenu = false;
+    $scope.pointsFilter = null;
+    $scope.pointScale = [1, 2, 3, 4, 5];
+    $scope.pointsDescScale = [5, 4, 3, 2, 1];
     $scope.articleSortBy = config.articleSortBy || 'published';
     $scope.articleSortDir = config.articleSortDir || 'desc';
     $scope.selectedArticle = null;
@@ -82,7 +86,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
     }
     
     function getActiveFeedUrls() {
-        if ($scope.smartView === 'today' || $scope.smartView === 'unread' || $scope.smartView === 'saved' || $scope.smartView === 'trash' || $scope.smartView === 'all') {
+        if ($scope.smartView === 'today' || $scope.smartView === 'unread' || $scope.smartView === 'saved' || $scope.smartView === 'tagged' || $scope.smartView === 'points' || $scope.smartView === 'trash' || $scope.smartView === 'all') {
             return feedsService.feeds.map(function (feed) {
                 return feed.url;
             });
@@ -163,6 +167,12 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         if ($scope.smartView === 'tagged') {
             options.onlyTagged = true;
         }
+        if ($scope.smartView === 'points') {
+            options.onlyPoints = true;
+        }
+        if ($scope.pointsFilter && $scope.smartView !== 'trash') {
+            options.pointsFilter = $scope.pointsFilter;
+        }
         if ($scope.smartView === 'trash') {
             options.onlyDeleted = true;
             options.allFeeds = true;
@@ -227,7 +237,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         if (config.streamExcerpts && art.excerpt) {
             h += Math.min(85, Math.ceil(art.excerpt.length / 38) * 18);
         }
-        if (art.note || (art.tags && art.tags.length > 0)) {
+        if (art.note || art.points > 0 || (art.tags && art.tags.length > 0)) {
             h += 28;
         }
         return h;
@@ -400,6 +410,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             case 'unread': return 'Unread';
             case 'saved': return 'Saved';
             case 'tagged': return 'Tagged';
+            case 'points': return 'Points';
             case 'trash': return 'Recycle Bin';
             case 'all': return 'Everything';
             default: return $scope.selectedCategory ? $scope.selectedCategory.title : 'Everything';
@@ -410,7 +421,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         if ($scope.smartView === 'trash') {
             return 0;
         }
-        if ($scope.smartView === 'today' || $scope.smartView === 'unread' || $scope.smartView === 'saved' || $scope.smartView === 'tagged' || $scope.smartView === 'all') {
+        if ($scope.smartView === 'today' || $scope.smartView === 'unread' || $scope.smartView === 'saved' || $scope.smartView === 'tagged' || $scope.smartView === 'points' || $scope.smartView === 'all') {
             return $scope.stats.totalUnread || 0;
         }
         return $scope.selectedCategory ? ($scope.selectedCategory.unreadArticlesCount || 0) : 0;
@@ -466,8 +477,10 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             evt.stopPropagation();
         }
         $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
         $scope.showSortMenu = false;
         $scope.showTimeMenu = !$scope.showTimeMenu;
     };
@@ -477,8 +490,10 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             evt.stopPropagation();
         }
         $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
+        $scope.showPointsMenu = false;
         $scope.showSortMenu = false;
         $scope.showTagMenu = !$scope.showTagMenu;
     };
@@ -489,14 +504,54 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.onTagSelected();
     };
     
+    $scope.togglePointsFilterMenu = function (evt) {
+        if (evt) {
+            evt.stopPropagation();
+        }
+        $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
+        $scope.showTypographyMenu = false;
+        $scope.showTimeMenu = false;
+        $scope.showTagMenu = false;
+        $scope.showSortMenu = false;
+        $scope.showPointsMenu = !$scope.showPointsMenu;
+    };
+    
+    $scope.selectPointsFilter = function (value) {
+        if (value === 'any') {
+            $scope.pointsFilter = 'any';
+        } else if (typeof value === 'number' && value >= 1 && value <= 5) {
+            $scope.pointsFilter = value;
+        } else {
+            $scope.pointsFilter = null;
+        }
+        $scope.showPointsMenu = false;
+        pageIndex = 0;
+        if ($scope.state !== 'noFeeds' && $scope.state !== 'refreshing') {
+            showArticles();
+        }
+    };
+    
+    $scope.getPointsFilterTitle = function () {
+        if ($scope.pointsFilter === 'any') {
+            return 'Filtered by points: Any rated';
+        }
+        if (typeof $scope.pointsFilter === 'number') {
+            return 'Filtered by points: ' + $scope.pointsFilter + ($scope.pointsFilter === 1 ? ' point' : ' points');
+        }
+        return 'Filter by points';
+    };
+    
     $scope.toggleSortMenu = function (evt) {
         if (evt) {
             evt.stopPropagation();
         }
         $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
         $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
         $scope.showSortMenu = !$scope.showSortMenu;
     };
     
@@ -746,12 +801,15 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
         $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
+        $scope.showSortMenu = false;
         var winW = $window.innerWidth || 1000;
         var winH = $window.innerHeight || 700;
-        var x = Math.min(evt.clientX, winW - 140);
-        var y = Math.min(evt.clientY, winH - 180);
+        var x = Math.min(evt.clientX, winW - 210);
+        var y = Math.min(evt.clientY, winH - 250);
         $scope.articleContextMenu = {
             article: art,
+            hoverPoints: 0,
             x: Math.max(8, x),
             y: Math.max(8, y)
         };
@@ -759,6 +817,40 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
     
     $scope.closeArticleContextMenu = function () {
         $scope.articleContextMenu = null;
+    };
+    
+    $scope.setArticleContextHoverPoints = function (n) {
+        if ($scope.articleContextMenu) {
+            $scope.articleContextMenu.hoverPoints = n || 0;
+        }
+    };
+    
+    $scope.isContextMenuPointActive = function (n) {
+        if (!$scope.articleContextMenu || !$scope.articleContextMenu.article) {
+            return false;
+        }
+        var hover = $scope.articleContextMenu.hoverPoints || 0;
+        if (hover > 0) {
+            return n <= hover;
+        }
+        return n <= ($scope.articleContextMenu.article.points || 0);
+    };
+    
+    $scope.articleMenuSetPoints = function (art, value, evt) {
+        if (evt) {
+            evt.stopPropagation();
+        }
+        $scope.articleContextMenu = null;
+        if (!art || typeof art.setPoints !== 'function') { return; }
+        var next = Math.max(0, Math.min(5, parseInt(value, 10) || 0));
+        art.setPoints(next).then(function () {
+            if (next === 0) {
+                $scope.$emit('showNotification', 'Points cleared.');
+            } else {
+                $scope.$emit('showNotification', 'Assigned ' + next + (next === 1 ? ' point.' : ' points.'));
+            }
+            safeApply();
+        });
     };
     
     $scope.articleMenuCopyLink = function (art) {
@@ -832,6 +924,11 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             return;
         }
         $scope.showTypographyMenu = false;
+        $scope.showTimeMenu = false;
+        $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
+        $scope.showSortMenu = false;
+        $scope.articleContextMenu = null;
         var winW = $window.innerWidth || 1000;
         var winH = $window.innerHeight || 700;
         var x = Math.min(evt.clientX, winW - 230);
@@ -882,9 +979,14 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             else if (olderThanMs === 7 * 24 * 3600 * 1000) { label = 'articles older than 7d'; }
             else if (olderThanMs === 30 * 24 * 3600 * 1000) { label = 'articles older than 30d'; }
             if (res && res.cleanedCount === 0) {
-                $scope.$emit('showNotification', 'No matching articles to clean in "' + target.title + '".');
+                if (res.preservedCount > 0) {
+                    $scope.$emit('showNotification', 'No cleanable articles in "' + target.title + '" (' + res.preservedCount + ' preserved).');
+                } else {
+                    $scope.$emit('showNotification', 'No matching articles to clean in "' + target.title + '".');
+                }
             } else {
-                $scope.$emit('showNotification', 'Moved ' + label + ' from "' + target.title + '" to Recycle Bin.');
+                var extra = (res && res.preservedCount > 0) ? (' (' + res.preservedCount + ' preserved)') : '';
+                $scope.$emit('showNotification', 'Moved ' + label + ' from "' + target.title + '" to Recycle Bin' + extra + '.');
             }
             showArticles();
         });
@@ -1020,9 +1122,11 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
     
     $scope.openFeedProperties = function (target) {
         $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
         $scope.showTypographyMenu = false;
         $scope.showTimeMenu = false;
         $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
         $scope.showSortMenu = false;
         if (!target || target.type !== 'feed') {
             return;
@@ -1440,8 +1544,11 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
             evt.stopPropagation();
         }
         $scope.contextMenu = null;
+        $scope.articleContextMenu = null;
         $scope.showTimeMenu = false;
         $scope.showTagMenu = false;
+        $scope.showPointsMenu = false;
+        $scope.showSortMenu = false;
         $scope.showTypographyMenu = !$scope.showTypographyMenu;
     };
     
@@ -1501,6 +1608,28 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         safeApply();
     });
     
+    $scope.$on('articlePointsChanged', function (evt, art) {
+        if (art) {
+            var removeFromView = false;
+            if ($scope.smartView === 'points' && !art.points) {
+                removeFromView = true;
+            } else if ($scope.pointsFilter === 'any' && !art.points) {
+                removeFromView = true;
+            } else if (typeof $scope.pointsFilter === 'number' && art.points !== $scope.pointsFilter) {
+                removeFromView = true;
+            }
+            if (removeFromView) {
+                removeArticleFromList(art);
+            } else if ($scope.articleSortBy === 'points' && $scope.state === 'articles') {
+                showArticles();
+                return;
+            } else if (config.streamViewMode === 'pinboard') {
+                rebuildMagazineColumns(presentedArticles);
+            }
+        }
+        safeApply();
+    });
+    
     $scope.$on('statsUpdated', function () {
         safeApply();
     });
@@ -1521,6 +1650,7 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         var insideArticleMenu = false;
         var insideTimeMenu = false;
         var insideTagMenu = false;
+        var insidePointsMenu = false;
         var insideSortMenu = false;
         while (target) {
             if (target.classList) {
@@ -1538,6 +1668,9 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
                 if (target.classList.contains('js-tag-menu-wrap')) {
                     insideTagMenu = true;
                 }
+                if (target.classList.contains('js-points-menu-wrap')) {
+                    insidePointsMenu = true;
+                }
                 if (target.classList.contains('js-sort-menu-wrap')) {
                     insideSortMenu = true;
                 }
@@ -1554,6 +1687,10 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         }
         if ($scope.showTagMenu && !insideTagMenu) {
             $scope.showTagMenu = false;
+            changed = true;
+        }
+        if ($scope.showPointsMenu && !insidePointsMenu) {
+            $scope.showPointsMenu = false;
             changed = true;
         }
         if ($scope.showSortMenu && !insideSortMenu) {
@@ -1770,12 +1907,13 @@ function ReadCtrl($scope, $window, feedsService, articlesService, downloadServic
         if (event.keyCode === 27) { // Esc
             if (isTypingInField() && document.activeElement.classList.contains('js-search-input')) {
                 document.activeElement.blur();
-            } else if ($scope.contextMenu || $scope.articleContextMenu || $scope.showTypographyMenu || $scope.showTimeMenu || $scope.showTagMenu || $scope.showSortMenu || $scope.detailOpenInListMode) {
+            } else if ($scope.contextMenu || $scope.articleContextMenu || $scope.showTypographyMenu || $scope.showTimeMenu || $scope.showTagMenu || $scope.showPointsMenu || $scope.showSortMenu || $scope.detailOpenInListMode) {
                 $scope.contextMenu = null;
                 $scope.articleContextMenu = null;
                 $scope.showTypographyMenu = false;
                 $scope.showTimeMenu = false;
                 $scope.showTagMenu = false;
+                $scope.showPointsMenu = false;
                 $scope.showSortMenu = false;
                 if ($scope.detailOpenInListMode && config.streamViewMode !== 'split') {
                     $scope.detailOpenInListMode = false;

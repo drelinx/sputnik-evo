@@ -1290,7 +1290,62 @@
     color: #262626;
 }
 .article-context-menu {
-    min-width: 8rem;
+    min-width: 10.5rem;
+}
+.article-context-menu__points-wrap {
+    padding: 0.1rem 0 0.28rem;
+}
+.article-context-menu__points {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-align-items: center;
+    align-items: center;
+    gap: 0.18rem;
+    padding: 0.25rem 0.75rem 0.15rem;
+}
+.article-context-menu__point-btn {
+    border: none;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    padding: 0.14rem;
+    margin: 0;
+    cursor: pointer;
+    color: #c8c8c8;
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    -webkit-align-items: center;
+    align-items: center;
+    -webkit-justify-content: center;
+    justify-content: center;
+    line-height: 1;
+    transition: transform 0.1s ease, color 0.1s ease;
+    &:hover {
+        transform: scale(1.16);
+    }
+}
+.article-context-menu__point-btn--active {
+    color: #e5a00d;
+    &.article-context-menu__point-btn--heart {
+        color: #e03e65;
+    }
+}
+.article-context-menu__point-clear {
+    margin-left: 0.28rem;
+    border: none;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    padding: 0.08rem 0.28rem;
+    cursor: pointer;
+    color: #8c8c8c;
+    font-size: 0.95rem;
+    line-height: 1;
+    border-radius: 0.22rem;
+    &:hover {
+        color: #d50b49;
+        background: fade(#d50b49, 10%) !important;
+    }
 }
 .folder-context-menu__header {
     padding: 0.35rem 0.85rem;
@@ -1983,6 +2038,18 @@
     background: currentColor;
     opacity: 0.18;
 }
+.topbar-dropdown__points {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    -webkit-align-items: center;
+    align-items: center;
+    gap: 0.14rem;
+    color: #e5a00d;
+    line-height: 1;
+    &.article__points--heart {
+        color: #e03e65;
+    }
+}
 .view-mode-switcher {
     -webkit-flex: 0 0 auto;
     flex: 0 0 auto;
@@ -2236,6 +2303,26 @@
 .split-card__note {
     color: #dc8b1e;
     font-weight: 600;
+}
+.article__points {
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    -webkit-align-items: center;
+    align-items: center;
+    gap: 0.08rem;
+    color: #e5a00d;
+    line-height: 1;
+    vertical-align: middle;
+}
+.article__points--heart {
+    color: #e03e65;
+}
+.article__point-icon {
+    display: block;
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
 }
 .split-card__trash-days {
     color: #d50b49;

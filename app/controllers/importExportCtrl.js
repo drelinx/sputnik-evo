@@ -28,6 +28,10 @@ function ImportExportCtrl($scope, $location, feedsService, articlesService, conf
         angular.element('#restoreSnapshotPath').trigger('click');
     };
     
+    $scope.openImportRulesDialog = function () {
+        angular.element('#importRulesPath').trigger('click');
+    };
+    
     setTimeout(function () {
         angular.element('#selectedOpmlPath').on('change', function () {
             var inputEl = this;
@@ -81,6 +85,39 @@ function ImportExportCtrl($scope, $location, feedsService, articlesService, conf
             };
             reader.readAsText(file, 'utf-8');
         });
+        
+        angular.element('#importRulesPath').on('change', function () {
+            var inputEl = this;
+            var file = inputEl.files && inputEl.files[0];
+            if (!file) {
+                return;
+            }
+            var reader = new FileReader();
+            reader.onload = function (evt) {
+                var raw = evt.target.result;
+                inputEl.value = '';
+                try {
+                    var parsed = JSON.parse(raw);
+                    articlesService.importRulesSnapshot(parsed).then(function (res) {
+                        $scope.$apply(function () {
+                            $scope.state = 'rulesImportDone';
+                            var added = (res && res.importedCount) || 0;
+                            var updated = (res && res.updatedCount) || 0;
+                            $scope.$emit('showNotification', 'Rules imported (' + added + ' added, ' + updated + ' updated).');
+                        });
+                    }, function () {
+                        $scope.$apply(function () {
+                            $scope.state = 'rulesFileInvalid';
+                        });
+                    });
+                } catch (e) {
+                    $scope.$apply(function () {
+                        $scope.state = 'rulesFileInvalid';
+                    });
+                }
+            };
+            reader.readAsText(file, 'utf-8');
+        });
     }, 0);
     
     $scope.openExportDialog = function () {
@@ -107,6 +144,14 @@ function ImportExportCtrl($scope, $location, feedsService, articlesService, conf
         articlesService.exportSavedHtmlBookmarks().then(function (html) {
             downloadTextFile('saturnik-saved-bookmarks.html', html, 'text/html;charset=utf-8');
             $scope.state = 'bookmarksDone';
+        });
+    };
+    
+    $scope.exportRulesJson = function () {
+        articlesService.exportRulesSnapshot(config).then(function (payload) {
+            downloadTextFile('sputnik-rules-backup.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+            $scope.state = 'rulesExportDone';
+            $scope.$emit('showNotification', 'Rules JSON backup downloaded.');
         });
     };
     

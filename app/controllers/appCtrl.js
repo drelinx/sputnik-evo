@@ -560,7 +560,7 @@ function AppCtrl($scope, $rootScope, $location, config, feedsService, articlesSe
             if (config.deleteOldArticles) {
                 // assume month is 31 days
                 var olderThan = nowTime - (config.keepArticlesForMonths * 31 * 24 * 60 * 60 * 1000);
-                articlesService.removeOlderThan(olderThan, config.keepTaggedArticlesForever, config.keepSavedArticlesForever)
+                articlesService.removeOlderThan(olderThan, config.keepSavedAndTaggedForever, config.keepSavedAndTaggedForever)
                 .then(function (numRemoved) {
                     // done
                 });

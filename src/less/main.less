@@ -899,6 +899,20 @@ button {
         .settings__hint {
             color: #939bb0;
         }
+        .settings__choice-option {
+            background: #232733;
+            border-color: #363c4f;
+            color: #dce1eb;
+            &:hover {
+                border-color: #4f5973;
+                background: #272c3a;
+            }
+        }
+        .settings__choice-option--active {
+            background: #1e2d3b;
+            border-color: #18b1ad;
+            color: #eef1f7;
+        }
         .settings-bg__mode-card {
             background: #232733;
             border-color: #363c4f;
@@ -1180,6 +1194,63 @@ button {
         }
         .manage__saved-note-label {
             color: #f5b95b;
+        }
+        .manage__rule-editor {
+            background: #232733;
+            border-color: #363c4f;
+            h3 {
+                color: #eef1f7;
+            }
+        }
+        .manage__rule-block {
+            border-top-color: #32384a;
+        }
+        .manage__rule-label,
+        .manage__rule-match-mode,
+        .manage__rule-subcontrol,
+        .manage__rule-summary-lead,
+        .manage__rule-matches {
+            color: #939bb0;
+        }
+        .manage__rule-check,
+        .manage__rule-name {
+            color: #eef1f7;
+        }
+        .manage__rule-check--danger {
+            color: #ff7a9f;
+        }
+        .manage__rule-inline-test {
+            color: #67dce8;
+        }
+        .manage__rule-hint {
+            color: #f5b95b;
+        }
+        .manage__rule-error {
+            background: fade(#d50b49, 20%);
+            border-color: fade(#d50b49, 45%);
+            color: #ff7a9f;
+        }
+        .manage__rule-row {
+            border-bottom-color: #292e3d;
+        }
+        .manage__rule-scope {
+            background: fade(#18b1ad, 20%);
+            border-color: fade(#18b1ad, 42%);
+            color: #67dce8;
+        }
+        .manage__rule-cond-chip,
+        .manage__rule-action-chip {
+            background: #252936;
+            border-color: #3a4052;
+            color: #dce1eb;
+            em {
+                color: #67dce8;
+            }
+        }
+        .manage__rule-action-chip--danger {
+            background: fade(#d50b49, 20%);
+            border-color: fade(#d50b49, 45%);
+            color: #ff7a9f;
         }
         .article__note-editor {
             background: #242834;

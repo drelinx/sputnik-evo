@@ -38,6 +38,7 @@
         
         <input id="selectedOpmlPath" type="file" accept=".opml,.xml" style="display: none;"/>
         <input id="restoreSnapshotPath" type="file" accept=".json" style="display: none;"/>
+        <input id="importRulesPath" type="file" accept=".json" style="display: none;"/>
         
         <div class="settings__section">
             <h2>OPML Subscriptions</h2>
@@ -64,8 +65,20 @@
         </div>
         
         <div class="settings__section">
+            <h2>Incoming Content Rules</h2>
+            <p>Import or export your incoming content filtering rules alone as JSON.</p>
+            <p>
+                <button ng-click="openImportRulesDialog()">Import rules (.json)</button>
+                <button ng-click="exportRulesJson()">Export rules (.json)</button>
+            </p>
+            <p ng-show="state == 'rulesFileInvalid'">That JSON file does not contain valid Sputnik rules.</p>
+            <p ng-show="state == 'rulesExportDone'">Done! Rules JSON backup has been downloaded.</p>
+            <p ng-show="state == 'rulesImportDone'">Done! Rules have been imported.</p>
+        </div>
+        
+        <div class="settings__section">
             <h2>Full Workspace Snapshot</h2>
-            <p>Backup or restore all folders, feeds, read/saved state, marginal notes, and reading preferences as JSON.</p>
+            <p>Backup or restore all folders, feeds, read/saved state, marginal notes, rules, and reading preferences as JSON.</p>
             <p>
                 <button ng-click="exportWorkspaceSnapshot()">Download JSON backup</button>
                 <button ng-click="openRestoreSnapshotDialog()">Restore JSON backup</button>

@@ -5,6 +5,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     var Q = require('q');
     
     var tags;
+    var rules = [];
     
     //-----------------------------------------------------
     // Helper functions
@@ -108,6 +109,15 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         
         return deferred.promise;
     }
+
+    function reloadRules() {
+        return articlesStorage.getRules()
+        .then(function (refreshedRules) {
+            rules = Array.isArray(refreshedRules) ? refreshedRules : [];
+            $rootScope.$broadcast('rulesListChanged', rules);
+            return rules;
+        });
+    }
     
     var stats = {
         byFeed: {},
@@ -115,6 +125,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         totalUnread: 0,
         totalSaved: 0,
         totalTagged: 0,
+        totalPoints: 0,
         totalDeleted: 0,
         todayCount: 0
     };
@@ -128,6 +139,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                 stats.totalUnread = result.totalUnread || 0;
                 stats.totalSaved = result.totalSaved || 0;
                 stats.totalTagged = result.totalTagged || 0;
+                stats.totalPoints = result.totalPoints || 0;
                 stats.totalDeleted = result.totalDeleted || 0;
                 stats.todayCount = result.todayCount || 0;
                 feedsService.feeds.forEach(function (feed) {
@@ -212,6 +224,9 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         art.isDeleted = Boolean(art.isDeleted);
         art.trashDaysLeft = art.isDeleted ? daysLeftInTrash(art.deletedAt) : null;
         art.note = art.note || '';
+        art.points = (typeof art.points === 'number' && Number.isFinite(art.points))
+            ? Math.max(0, Math.min(5, Math.round(art.points)))
+            : 0;
         art.readingTime = computeReadingTime(art.content);
         art.excerpt = extractExcerpt(art.content);
         art.thumbnail = extractThumbnail(art.content);
@@ -298,6 +313,27 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
             return deferred.promise;
         };
         
+        art.setPoints = function (pointsValue) {
+            var deferred = Q.defer();
+            var parsed = parseInt(pointsValue, 10);
+            var nextPoints = (Number.isFinite(parsed) && parsed >= 1) ? Math.min(5, parsed) : 0;
+            this.points = nextPoints;
+            articlesStorage.setArticlePoints(this.guid, nextPoints)
+            .then(function () {
+                if (nextPoints >= 1 && config.saveArticleOnPoints && !art.isSaved) {
+                    return art.setIsSaved(true);
+                }
+            })
+            .then(function () {
+                return refreshStats();
+            })
+            .then(function () {
+                $rootScope.$broadcast('articlePointsChanged', art);
+                deferred.resolve();
+            });
+            return deferred.promise;
+        };
+        
         art.toggleTag = function (tagId) {
             var deferred = Q.defer();
             var addingTag = !hasTag(art, tagId);
@@ -355,6 +391,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     //-----------------------------------------------------
     
     reloadTags();
+    reloadRules();
     refreshStats();
     
     feedsService.feeds.map(function (feed) {
@@ -367,11 +404,20 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     
     function digest(feedUrl, harvestedArticles, options) {
         return articlesStorage.digest(feedUrl, harvestedArticles, options)
-        .then(function () {
-            return recountUnread(feedUrl);
-        })
-        .then(function () {
-            return refreshStats();
+        .then(function (digestRes) {
+            if (digestRes && digestRes.rulesMatchedCount > 0) {
+                reloadRules();
+            }
+            if (digestRes && digestRes.ruleEffects) {
+                triggerRuleEffects(digestRes.ruleEffects);
+            }
+            return recountUnread(feedUrl)
+            .then(function () {
+                return refreshStats();
+            })
+            .then(function () {
+                return digestRes;
+            });
         });
     }
     
@@ -425,7 +471,11 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
     
     function cleanArticlesInFeeds(feedUrls, olderThanTime) {
         var maxTrash = config.limitDeletedArticles ? config.maxDeletedArticles : null;
-        return articlesStorage.cleanArticles(feedUrls, olderThanTime, maxTrash)
+        var cleanOptions = {
+            keepTagged: Boolean(config.keepTaggedArticlesForever),
+            keepSaved: Boolean(config.keepSavedArticlesForever)
+        };
+        return articlesStorage.cleanArticles(feedUrls, olderThanTime, maxTrash, cleanOptions)
         .then(function (res) {
             return Q.all(feedUrls.map(function (feedUrl) {
                 return recountUnread(feedUrl);
@@ -471,6 +521,173 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         
         return deferred.promise;
     }
+
+    function createRule(rulePayload) {
+        return articlesStorage.createRule(rulePayload)
+        .then(function (created) {
+            return reloadRules().then(function () { return created; });
+        });
+    }
+
+    function updateRule(ruleId, rulePayload) {
+        return articlesStorage.updateRule(ruleId, rulePayload)
+        .then(function (updated) {
+            return reloadRules().then(function () { return updated; });
+        });
+    }
+
+    function deleteRule(ruleId) {
+        return articlesStorage.deleteRule(ruleId)
+        .then(function () {
+            return reloadRules();
+        });
+    }
+
+    function buildFeedCategoriesMap() {
+        var map = {};
+        feedsService.feeds.forEach(function (f) {
+            if (f && f.url) {
+                map[f.url] = f.category || '';
+            }
+        });
+        return map;
+    }
+
+    var sharedAudioCtx = null;
+    var lastSoundPlayedAt = 0;
+
+    function playRuleSound(forceTest) {
+        var now = Date.now();
+        if (!forceTest && (now - lastSoundPlayedAt) < 1200) {
+            return false;
+        }
+        lastSoundPlayedAt = now;
+        try {
+            var AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) {
+                return false;
+            }
+            if (!sharedAudioCtx) {
+                sharedAudioCtx = new AudioCtx();
+            }
+            if (sharedAudioCtx.state === 'suspended' && typeof sharedAudioCtx.resume === 'function') {
+                sharedAudioCtx.resume().catch(function () {});
+            }
+            var t0 = sharedAudioCtx.currentTime;
+            var notes = [659.25, 880];
+            notes.forEach(function (freq, idx) {
+                var osc = sharedAudioCtx.createOscillator();
+                var gain = sharedAudioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, t0 + idx * 0.09);
+                gain.gain.setValueAtTime(0.0001, t0 + idx * 0.09);
+                gain.gain.exponentialRampToValueAtTime(0.14, t0 + idx * 0.09 + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.0001, t0 + idx * 0.09 + 0.22);
+                osc.connect(gain);
+                gain.connect(sharedAudioCtx.destination);
+                osc.start(t0 + idx * 0.09);
+                osc.stop(t0 + idx * 0.09 + 0.24);
+            });
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function requestNotificationPermission() {
+        var deferred = Q.defer();
+        if (typeof window.Notification === 'undefined') {
+            deferred.resolve('unsupported');
+            return deferred.promise;
+        }
+        if (window.Notification.permission === 'granted' || window.Notification.permission === 'denied') {
+            deferred.resolve(window.Notification.permission);
+            return deferred.promise;
+        }
+        try {
+            var res = window.Notification.requestPermission(function (perm) {
+                deferred.resolve(perm);
+            });
+            if (res && typeof res.then === 'function') {
+                res.then(deferred.resolve, function () {
+                    deferred.resolve(window.Notification.permission || 'default');
+                });
+            }
+        } catch (e) {
+            deferred.resolve(window.Notification.permission || 'default');
+        }
+        return deferred.promise;
+    }
+
+    function triggerRuleDesktopNotification(effects, suppressFallbackToast) {
+        var list = (effects && Array.isArray(effects.matchedArticles)) ? effects.matchedArticles : [];
+        if (list.length === 0) {
+            return false;
+        }
+        var first = list[0];
+        var ruleLabel = (first.ruleNames && first.ruleNames.length > 0) ? first.ruleNames[0] : 'Sputnik Rule';
+        var title = list.length === 1
+            ? ('Rule matched: ' + ruleLabel)
+            : (list.length + ' articles matched rules');
+        var body = list.length === 1
+            ? (first.title || 'New matching article')
+            : list.slice(0, 3).map(function (a) { return a.title; }).join(' • ');
+
+        if (typeof window.Notification !== 'undefined' && window.Notification.permission === 'granted') {
+            try {
+                var notif = new window.Notification(title, {
+                    body: body,
+                    tag: 'sputnik-rule-' + Date.now()
+                });
+                setTimeout(function () {
+                    try { notif.close(); } catch (e) {}
+                }, 7000);
+                return true;
+            } catch (e) {}
+        }
+        if (!suppressFallbackToast) {
+            $rootScope.$broadcast('showNotification', title + ' — ' + body);
+        }
+        return false;
+    }
+
+    function triggerRuleEffects(effects, options) {
+        if (!effects) {
+            return;
+        }
+        if (effects.playSound) {
+            playRuleSound(false);
+        }
+        if (effects.desktopNotification) {
+            triggerRuleDesktopNotification(effects, Boolean(options && options.suppressFallbackToast));
+        }
+    }
+
+    function runRules(ruleId) {
+        return articlesStorage.runRules({
+            ruleId: ruleId || null,
+            feedCategories: buildFeedCategoriesMap(),
+            maxDeletedArticles: config.limitDeletedArticles ? config.maxDeletedArticles : null
+        }).then(function (res) {
+            if (res && res.ruleEffects) {
+                triggerRuleEffects(res.ruleEffects, { suppressFallbackToast: true });
+            }
+            var urls = (res && Array.isArray(res.affectedFeedUrls)) ? res.affectedFeedUrls : [];
+            return Q.all(urls.map(function (url) {
+                return recountUnread(url);
+            }))
+            .then(function () {
+                return refreshStats();
+            })
+            .then(function () {
+                return reloadRules();
+            })
+            .then(function () {
+                $rootScope.$broadcast('articlesRulesApplied', res);
+                return res;
+            });
+        });
+    }
     
     function exportSavedMarkdown() {
         return articlesStorage.exportAll().then(function (data) {
@@ -500,6 +717,9 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                     if (tagNames.length > 0) {
                         lines.push('- **Tags:** ' + tagNames.join(', '));
                     }
+                }
+                if (typeof art.points === 'number' && art.points > 0) {
+                    lines.push('- **Points:** ' + art.points + '/5');
                 }
                 if (art.note) {
                     lines.push('');
@@ -632,6 +852,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                 feeds: rawFeeds.feeds,
                 articles: data.articles || [],
                 tags: data.tags || [],
+                rules: data.rules || [],
                 preferences: {
                     articlesPerPage: config.articlesPerPage,
                     deleteOldArticles: config.deleteOldArticles,
@@ -647,17 +868,73 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                     streamExcerpts: config.streamExcerpts,
                     streamThumbnails: config.streamThumbnails,
                     autoMarkReadOnOpen: config.autoMarkReadOnOpen,
+                    saveArticleOnPoints: config.saveArticleOnPoints,
                     saveArticleOnTag: config.saveArticleOnTag,
                     excludePinnedFromFeedCap: config.excludePinnedFromFeedCap,
                     limitDeletedArticles: config.limitDeletedArticles,
                     maxDeletedArticles: config.maxDeletedArticles,
                     articleSortBy: config.articleSortBy,
                     articleSortDir: config.articleSortDir,
+                    pointsIcon: config.pointsIcon,
                     scrollLinesPerJump: config.scrollLinesPerJump,
                     crtScanlines: config.crtScanlines,
                     glowingTitles: config.glowingTitles
                 }
             };
+        });
+    }
+
+    function exportRulesSnapshot(configObj) {
+        return articlesStorage.getRules().then(function (rulesList) {
+            var list = Array.isArray(rulesList) ? rulesList : [];
+            var tagNamesById = {};
+            (tags || []).forEach(function (t) {
+                if (t && t._id && t.name) {
+                    tagNamesById[t._id] = t.name;
+                }
+            });
+            return {
+                app: 'Sputnik',
+                type: 'rules',
+                version: configObj && configObj.version ? configObj.version : '',
+                exportedAt: new Date().toISOString(),
+                rules: list,
+                tagNamesById: tagNamesById
+            };
+        });
+    }
+
+    function importRulesSnapshot(payload, options) {
+        var isArr = Array.isArray(payload);
+        var rulesArr = isArr ? payload : (payload && Array.isArray(payload.rules) ? payload.rules : null);
+        if (!rulesArr) {
+            var d = Q.defer();
+            d.reject(new Error('Invalid rules JSON'));
+            return d.promise;
+        }
+        var tagNamesById = {};
+        if (payload && payload.tagNamesById && typeof payload.tagNamesById === 'object') {
+            Object.keys(payload.tagNamesById).forEach(function (id) {
+                tagNamesById[id] = payload.tagNamesById[id];
+            });
+        }
+        if (payload && Array.isArray(payload.tags)) {
+            payload.tags.forEach(function (t) {
+                if (t && t._id && t.name && !tagNamesById[t._id]) {
+                    tagNamesById[t._id] = t.name;
+                }
+            });
+        }
+        return articlesStorage.importRules({
+            rules: rulesArr,
+            tagNamesById: tagNamesById,
+            mode: (options && options.mode === 'replace') ? 'replace' : 'merge'
+        }).then(function (res) {
+            return reloadTags().then(function () {
+                return reloadRules();
+            }).then(function () {
+                return res;
+            });
         });
     }
     
@@ -667,7 +944,7 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
             d.reject(new Error('Invalid snapshot'));
             return d.promise;
         }
-        return articlesStorage.restoreWorkspace(snapshot.articles, snapshot.tags || [])
+        return articlesStorage.restoreWorkspace(snapshot.articles, snapshot.tags || [], snapshot.rules || [])
         .then(function () {
             feedsService.replaceWorkspace(snapshot.categories || [], snapshot.feeds || []);
             if (snapshot.preferences) {
@@ -676,15 +953,18 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
                  'keepSavedArticlesForever', 'readingSurface', 'readingTypeface',
                  'readingFontSize', 'readingWidth', 'openingDropCaps',
                  'streamViewMode', 'streamExcerpts', 'streamThumbnails',
-                 'autoMarkReadOnOpen', 'saveArticleOnTag', 'excludePinnedFromFeedCap',
+                 'autoMarkReadOnOpen', 'saveArticleOnPoints', 'saveArticleOnTag', 'excludePinnedFromFeedCap',
                  'limitDeletedArticles', 'maxDeletedArticles', 'articleSortBy', 'articleSortDir',
-                 'scrollLinesPerJump', 'crtScanlines', 'glowingTitles'].forEach(function (key) {
+                 'pointsIcon', 'scrollLinesPerJump', 'crtScanlines', 'glowingTitles'].forEach(function (key) {
                     if (prefs[key] !== undefined) {
                         config[key] = prefs[key];
                     }
                 });
             }
             return reloadTags();
+        })
+        .then(function () {
+            return reloadRules();
         })
         .then(function () {
             return refreshStats();
@@ -696,6 +976,9 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         .then(function (res) {
             feedsService.replaceWorkspace(res.categories || [], res.feeds || []);
             return reloadTags();
+        })
+        .then(function () {
+            return reloadRules();
         })
         .then(function () {
             return refreshStats();
@@ -751,11 +1034,23 @@ sputnik.factory('articlesService', function ($rootScope, articlesStorage, feedsS
         exportSavedHtmlBookmarks: exportSavedHtmlBookmarks,
         exportWorkspaceSnapshot: exportWorkspaceSnapshot,
         restoreWorkspaceSnapshot: restoreWorkspaceSnapshot,
+        exportRulesSnapshot: exportRulesSnapshot,
+        importRulesSnapshot: importRulesSnapshot,
         loadSampleLibrary: loadSampleLibrary,
         
         get allTags() {
             return tags || [];
         },
-        addTag: addTag
+        addTag: addTag,
+        get allRules() {
+            return rules || [];
+        },
+        reloadRules: reloadRules,
+        createRule: createRule,
+        updateRule: updateRule,
+        deleteRule: deleteRule,
+        runRules: runRules,
+        playRuleSound: playRuleSound,
+        requestNotificationPermission: requestNotificationPermission
     };
 });

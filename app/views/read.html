@@ -16,7 +16,7 @@
                     </a>
                 </div>
                 <div>
-                    <a class="button1  button1--compact" href="#/manage" title="Manage feeds, folders, tags, saved, and backup">
+                    <a class="button1  button1--compact" href="#/manage" title="Manage feeds, folders, tags, rules, saved, and backup">
                         <svg class="button1__icon" version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
                             <path class="button1__icon-obj" d="M22,32h84v14H22V32z M22,57h84v14H22V57z M22,82h84v14H22V82z"/>
                         </svg>
@@ -62,6 +62,12 @@
                         class="feeds-tree__category">
                         <span class="feeds-tree__category-name">Tagged</span>
                         <span ng-show="stats.totalTagged > 0" class="feeds-tree__count">{{stats.totalTagged}}</span>
+                    </h1>
+                    <h1 ng-click="selectSmartView('points')"
+                        ng-class="{'feeds-tree__category--selected': smartView == 'points'}"
+                        class="feeds-tree__category">
+                        <span class="feeds-tree__category-name">Points</span>
+                        <span ng-show="stats.totalPoints > 0" class="feeds-tree__count">{{stats.totalPoints}}</span>
                     </h1>
                     <h1 ng-click="selectCategory(all)"
                         ng-class="{'feeds-tree__category--selected': smartView == 'all'}"
@@ -236,6 +242,30 @@
         <a ng-if="smartView != 'trash'"
            class="folder-context-menu__item"
            ng-click="articleMenuToggleSave(articleContextMenu.article)">{{articleContextMenu.article.isSaved ? 'Unsave' : 'Save'}}</a>
+        <div ng-if="smartView != 'trash'" class="folder-context-menu__divider"></div>
+        <div ng-if="smartView != 'trash'" class="article-context-menu__points-wrap">
+            <div class="folder-context-menu__section">Points</div>
+            <div class="article-context-menu__points" ng-mouseleave="setArticleContextHoverPoints(0)">
+                <button type="button"
+                        ng-repeat="n in pointScale"
+                        class="article-context-menu__point-btn"
+                        ng-class="{'article-context-menu__point-btn--active': isContextMenuPointActive(n), 'article-context-menu__point-btn--heart': config.pointsIcon == 'heart'}"
+                        ng-mouseenter="setArticleContextHoverPoints(n)"
+                        ng-click="articleMenuSetPoints(articleContextMenu.article, n, $event)"
+                        title="{{n}} {{n == 1 ? 'point' : 'points'}}"
+                        aria-label="Set {{n}} {{n == 1 ? 'point' : 'points'}}">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                    </svg>
+                </button>
+                <button type="button"
+                        ng-if="articleContextMenu.article.points > 0"
+                        class="article-context-menu__point-clear"
+                        ng-click="articleMenuSetPoints(articleContextMenu.article, 0, $event)"
+                        title="Clear points"
+                        aria-label="Clear points">&times;</button>
+            </div>
+        </div>
     </div>
     
     <div class="column-two  column-two--reader  surface--{{config.readingSurface}} typeface--{{config.readingTypeface}} text-size--{{config.readingFontSize}} measure--{{config.readingWidth}}"
@@ -394,6 +424,48 @@
                         </div>
                     </div>
                     
+                    <!-- Points filter menu -->
+                    <div ng-show="smartView != 'trash'" class="topbar-dropdown  js-points-menu-wrap">
+                        <a class="button2  topbar-dropdown__btn  topbar-dropdown__btn--icon-only"
+                           ng-class="{'button2--active': showPointsMenu || pointsFilter}"
+                           ng-click="togglePointsFilterMenu($event)"
+                           title="{{getPointsFilterTitle()}}"
+                           aria-label="{{getPointsFilterTitle()}}">
+                            <svg width="14" height="14" viewBox="0 0 16 16"
+                                 ng-attr-fill="{{pointsFilter ? 'currentColor' : 'none'}}"
+                                 stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                                 ng-class="{'points-icon--star': pointsFilter && config.pointsIcon != 'heart', 'points-icon--heart': pointsFilter && config.pointsIcon == 'heart'}">
+                                <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                            </svg>
+                        </a>
+                        <div ng-if="showPointsMenu" class="topbar-dropdown__menu">
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': !pointsFilter}"
+                               ng-click="selectPointsFilter(null)">
+                                <span>All points</span>
+                                <span ng-if="!pointsFilter" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': pointsFilter == 'any'}"
+                               ng-click="selectPointsFilter('any')">
+                                <span>Any rated</span>
+                                <span ng-if="pointsFilter == 'any'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <div class="topbar-dropdown__divider"></div>
+                            <a ng-repeat="n in pointsDescScale"
+                               class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': pointsFilter == n}"
+                               ng-click="selectPointsFilter(n)">
+                                <span class="topbar-dropdown__points" ng-class="{'article__points--heart': config.pointsIcon == 'heart'}">
+                                    <svg ng-repeat="i in pointScale" ng-if="i <= n" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                        <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                    </svg>
+                                </span>
+                                <span ng-if="pointsFilter == n" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                        </div>
+                    </div>
+                    
                     <!-- Sorting dropdown menu -->
                     <div ng-show="smartView != 'trash'" class="topbar-dropdown  js-sort-menu-wrap">
                         <a class="button2  topbar-dropdown__btn  topbar-dropdown__btn--icon-only"
@@ -420,6 +492,12 @@
                                ng-click="selectArticleSort('subject')">
                                 <span>Subject</span>
                                 <span ng-if="articleSortBy == 'subject'" class="topbar-dropdown__check">&#10003;</span>
+                            </a>
+                            <a class="topbar-dropdown__item"
+                               ng-class="{'topbar-dropdown__item--active': articleSortBy == 'points'}"
+                               ng-click="selectArticleSort('points')">
+                                <span>Points</span>
+                                <span ng-if="articleSortBy == 'points'" class="topbar-dropdown__check">&#10003;</span>
                             </a>
                             <a class="topbar-dropdown__item"
                                ng-class="{'topbar-dropdown__item--active': articleSortBy == 'added'}"
@@ -631,7 +709,15 @@
                                     <img ng-src="{{art.thumbnail}}" alt="" />
                                 </div>
                             </div>
-                            <div ng-if="art.tags.length > 0 || art.note" class="split-card__badges">
+                            <div ng-if="art.points > 0 || art.tags.length > 0 || art.note" class="split-card__badges">
+                                <span ng-if="art.points > 0"
+                                      class="article__points"
+                                      ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                      title="{{art.points}} {{art.points == 1 ? 'point' : 'points'}}">
+                                    <svg ng-repeat="n in pointScale" ng-if="n <= art.points" class="article__point-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                        <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                    </svg>
+                                </span>
                                 <span ng-if="art.note" class="split-card__note">Note</span>
                                 <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
                             </div>
@@ -701,7 +787,15 @@
                                 </div>
                                 <h2 class="magazine-card__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</h2>
                                 <p ng-if="config.streamExcerpts && art.excerpt" class="magazine-card__excerpt">{{art.excerpt}}</p>
-                                <div ng-if="art.tags.length > 0 || art.note" class="magazine-card__badges">
+                                <div ng-if="art.points > 0 || art.tags.length > 0 || art.note" class="magazine-card__badges">
+                                    <span ng-if="art.points > 0"
+                                          class="article__points"
+                                          ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                          title="{{art.points}} {{art.points == 1 ? 'point' : 'points'}}">
+                                        <svg ng-repeat="n in pointScale" ng-if="n <= art.points" class="article__point-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                            <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                        </svg>
+                                    </span>
                                     <span ng-if="art.note" class="split-card__note">Note</span>
                                     <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
                                 </div>
@@ -784,7 +878,15 @@
                                     </div>
                                     <h2 class="magazine-card__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</h2>
                                     <p ng-if="config.streamExcerpts && art.excerpt" class="magazine-card__excerpt">{{art.excerpt}}</p>
-                                    <div ng-if="art.tags.length > 0 || art.note" class="magazine-card__badges">
+                                    <div ng-if="art.points > 0 || art.tags.length > 0 || art.note" class="magazine-card__badges">
+                                        <span ng-if="art.points > 0"
+                                              class="article__points"
+                                              ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                              title="{{art.points}} {{art.points == 1 ? 'point' : 'points'}}">
+                                            <svg ng-repeat="n in pointScale" ng-if="n <= art.points" class="article__point-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                                <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                            </svg>
+                                        </span>
                                         <span ng-if="art.note" class="split-card__note">Note</span>
                                         <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
                                     </div>
@@ -840,6 +942,14 @@
                             <span class="headline-row__dot" ng-class="{'headline-row__dot--unread': !art.isRead}"></span>
                             <span class="headline-row__source">{{art.feed ? art.feed.title : art.feedUrl}}</span>
                             <span class="headline-row__title" sputnik-right-click="openArticleContextMenu(art, $event)">{{art.title}}</span>
+                            <span ng-if="art.points > 0"
+                                  class="article__points"
+                                  ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                  title="{{art.points}} {{art.points == 1 ? 'point' : 'points'}}">
+                                <svg ng-repeat="n in pointScale" ng-if="n <= art.points" class="article__point-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                    <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                </svg>
+                            </span>
                             <span ng-if="art.note" class="split-card__note">Note</span>
                             <span class="headline-row__time">{{art.isDeleted ? (art.trashDaysLeft + 'd left') : art.relativeTime}}</span>
                             <span class="headline-row__actions">
@@ -949,6 +1059,16 @@
                             <div class="reader-article__breadcrumb">
                                 <span ng-if="selectedArticle.feed && selectedArticle.feed.category">{{selectedArticle.feed.category}} / </span>
                                 <strong>{{selectedArticle.feed ? selectedArticle.feed.title : selectedArticle.feedUrl}}</strong>
+                                <span ng-if="selectedArticle.points > 0">
+                                    &middot;
+                                    <span class="article__points"
+                                          ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                          title="{{selectedArticle.points}} {{selectedArticle.points == 1 ? 'point' : 'points'}}">
+                                        <svg ng-repeat="n in pointScale" ng-if="n <= selectedArticle.points" class="article__point-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                            <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                        </svg>
+                                    </span>
+                                </span>
                                 <span ng-if="selectedArticle.tags.length > 0">
                                     &middot;
                                     <span ng-repeat="tag in selectedArticle.tags" class="article__tag-item" ng-style="tag.colorStyle">{{tag.name}}</span>

@@ -37,11 +37,12 @@
             
             <input id="organizeOpmlInput" type="file" accept=".opml,.xml" style="display: none;"/>
             <input id="organizeRestoreInput" type="file" accept=".json" style="display: none;"/>
+            <input id="organizeImportRulesInput" type="file" accept=".json" style="display: none;"/>
             
             <div class="organize__header">
                 <div>
                     <h1>Manage</h1>
-                    <p class="organize__subtitle">Manage feeds, folders, tags, saved bookmarks, and portable backups.</p>
+                    <p class="organize__subtitle">Manage feeds, folders, tags, content rules, saved bookmarks, and portable backups.</p>
                 </div>
                 <a class="button2  button2--primary" href="#/add">+ Add feed</a>
             </div>
@@ -64,6 +65,12 @@
                    ng-click="setActiveTab('tags')">
                     Tags
                     <span class="manage__tab-count">{{allTags.length || 0}}</span>
+                </a>
+                <a class="manage__tab"
+                   ng-class="{'manage__tab--active': activeTab == 'rules'}"
+                   ng-click="setActiveTab('rules')">
+                    Rules
+                    <span class="manage__tab-count">{{allRules.length || 0}}</span>
                 </a>
                 <a class="manage__tab"
                    ng-class="{'manage__tab--active': activeTab == 'saved'}"
@@ -254,6 +261,248 @@
                 </div>
             </div>
             
+            <!-- PANE: RULES -->
+            <div ng-if="activeTab == 'rules'" class="manage__pane">
+                <div class="organize__section-head">
+                    <div>
+                        <h2>Incoming content rules</h2>
+                        <span class="organize__section-hint">Automatically filter, classify, or archive matching articles when feeds update</span>
+                    </div>
+                    <div class="organize__section-actions">
+                        <a class="button2"
+                           ng-if="allRules.length > 0"
+                           ng-click="runAllRulesNow()"
+                           ng-class="{'button2--inactive': runningRules}"
+                           title="Apply all enabled rules against existing non-deleted articles">
+                            {{runningRules ? 'Running...' : 'Run enabled rules'}}
+                        </a>
+                        <a class="button2  button2--primary"
+                           ng-if="!editingRule"
+                           ng-click="startNewRule()">
+                            + New rule
+                        </a>
+                    </div>
+                </div>
+                
+                <!-- RULE EDITOR -->
+                <div ng-if="editingRule" class="manage__rule-editor">
+                    <div class="manage__rule-editor-head">
+                        <h3>{{editingRule.id ? 'Edit rule' : 'New rule'}}</h3>
+                        <label class="manage__rule-check">
+                            <input type="checkbox" ng-model="editingRule.enabled"/>
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    
+                    <div class="manage__rule-grid">
+                        <div class="manage__rule-field">
+                            <label class="manage__rule-label" for="ruleNameInput">Rule name</label>
+                            <input id="ruleNameInput"
+                                   type="text"
+                                   ng-model="editingRule.name"
+                                   placeholder="e.g. Mute sponsored posts"/>
+                        </div>
+                        <div class="manage__rule-field">
+                            <label class="manage__rule-label" for="ruleScopeTypeSelect">Apply to</label>
+                            <div class="manage__rule-scope-row">
+                                <select id="ruleScopeTypeSelect"
+                                        ng-model="editingRule.scopeType"
+                                        ng-change="onRuleScopeTypeChange()">
+                                    <option value="all">All feeds</option>
+                                    <option value="category">Folder</option>
+                                    <option value="feed">Specific feed</option>
+                                </select>
+                                <select ng-if="editingRule.scopeType == 'category'"
+                                        ng-model="editingRule.scopeValue"
+                                        ng-options="catName for catName in categoriesNames">
+                                </select>
+                                <select ng-if="editingRule.scopeType == 'feed'"
+                                        ng-model="editingRule.scopeValue"
+                                        ng-options="feed.url as feed.title for feed in feeds">
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="manage__rule-block">
+                        <div class="manage__rule-block-head">
+                            <span class="manage__rule-label">Conditions</span>
+                            <div class="manage__rule-match-mode">
+                                <span>Match</span>
+                                <select ng-model="editingRule.matchMode">
+                                    <option value="all">ALL conditions</option>
+                                    <option value="any">ANY condition</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <div ng-repeat="cond in editingRule.conditions track by $index" class="manage__rule-cond-row">
+                            <select ng-model="cond.field"
+                                    ng-options="opt.value as opt.label for opt in ruleFieldOptions">
+                            </select>
+                            <select ng-model="cond.operator"
+                                    ng-options="opt.value as opt.label for opt in ruleOperatorOptions">
+                            </select>
+                            <input type="text"
+                                   class="manage__rule-cond-input"
+                                   ng-model="cond.value"
+                                   placeholder="{{cond.operator == 'regex' ? 'Pattern, e.g. sponsored|promo' : 'Keyword or phrase...'}}"/>
+                            <label class="manage__rule-check  manage__rule-case" title="Match exact uppercase/lowercase">
+                                <input type="checkbox" ng-model="cond.caseSensitive"/>
+                                <span>Aa</span>
+                            </label>
+                            <a ng-if="editingRule.conditions.length > 1"
+                               class="button2  button2--danger  button2--icon-only"
+                               ng-click="removeRuleCondition($index)"
+                               title="Remove condition">
+                                &times;
+                            </a>
+                        </div>
+                        
+                        <div class="manage__rule-cond-add">
+                            <a class="button2" ng-click="addRuleCondition()">+ Add condition</a>
+                        </div>
+                    </div>
+                    
+                    <div class="manage__rule-block">
+                        <span class="manage__rule-label">Actions when matched</span>
+                        <div class="manage__rule-actions-grid">
+                            <label class="manage__rule-check">
+                                <input type="checkbox" ng-model="editingRule.actions.markRead"/>
+                                <span>Mark as read</span>
+                            </label>
+                            <label class="manage__rule-check">
+                                <input type="checkbox" ng-model="editingRule.actions.save"/>
+                                <span>Save bookmark</span>
+                            </label>
+                            <label class="manage__rule-check">
+                                <input type="checkbox" ng-model="editingRule.actions.playSound"/>
+                                <span>Play sound</span>
+                                <a class="manage__rule-inline-test"
+                                   ng-click="testRuleSound(); $event.preventDefault(); $event.stopPropagation();"
+                                   title="Preview alert chime">(test)</a>
+                            </label>
+                            <label class="manage__rule-check">
+                                <input type="checkbox"
+                                       ng-model="editingRule.actions.desktopNotification"
+                                       ng-change="onDesktopNotificationToggle()"/>
+                                <span>Desktop notification</span>
+                            </label>
+                            <label class="manage__rule-check  manage__rule-check--danger">
+                                <input type="checkbox" ng-model="editingRule.actions.moveToTrash"/>
+                                <span>Move to Recycle Bin</span>
+                            </label>
+                        </div>
+                        <div ng-if="editingRule.actions.desktopNotification && notificationPermission == 'denied'" class="manage__rule-hint">
+                            Browser desktop notifications are currently blocked; alerts will fall back to the in-app banner.
+                        </div>
+                        <div class="manage__rule-classify-row">
+                            <label class="manage__rule-subcontrol">
+                                <span>Apply tag</span>
+                                <select ng-model="editingRule.actions.tagId">
+                                    <option value="">None</option>
+                                    <option ng-repeat="tag in allTags track by tag._id" value="{{tag._id}}">{{tag.name}}</option>
+                                </select>
+                            </label>
+                            <label class="manage__rule-subcontrol">
+                                <span>Assign points</span>
+                                <select ng-model="editingRule.actions.points" ng-options="opt.value as opt.label for opt in [{value: 0, label: 'None'}, {value: 1, label: '1'}, {value: 2, label: '2'}, {value: 3, label: '3'}, {value: 4, label: '4'}, {value: 5, label: '5'}]">
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+                    
+                    <div ng-if="ruleError" class="manage__rule-error">{{ruleError}}</div>
+                    
+                    <div class="manage__rule-editor-foot">
+                        <button type="button"
+                                class="inputty"
+                                ng-disabled="savingRule"
+                                ng-click="saveRule()">
+                            {{savingRule ? 'Saving...' : (editingRule.id ? 'Update rule' : 'Create rule')}}
+                        </button>
+                        <a class="button2" ng-click="cancelRuleEditor()">Cancel</a>
+                    </div>
+                </div>
+                
+                <div ng-if="!editingRule && allRules.length == 0" class="organize__empty">
+                    No rules yet. Create a rule to auto-mark, tag, rate, bookmark, or trash incoming stories based on keywords, authors, or URLs.
+                </div>
+                
+                <div ng-if="allRules.length > 0" class="manage__rules-list">
+                    <div ng-repeat="rule in allRules track by rule.id"
+                         class="manage__rule-row"
+                         ng-class="{'manage__rule-row--disabled': !rule.enabled}">
+                        <div class="manage__rule-main">
+                            <div class="manage__rule-top">
+                                <label class="manage__rule-toggle" title="{{rule.enabled ? 'Pause rule' : 'Enable rule'}}">
+                                    <input type="checkbox"
+                                           ng-checked="rule.enabled"
+                                           ng-click="toggleRuleEnabled(rule)"/>
+                                </label>
+                                <span class="manage__rule-name">{{rule.name}}</span>
+                                <span ng-if="!rule.enabled" class="organize__feed-paused-badge">Paused</span>
+                                <span class="manage__rule-scope">{{getRuleScopeLabel(rule)}}</span>
+                                <span class="manage__rule-matches">{{rule.matchCount || 0}} matched</span>
+                            </div>
+                            <div class="manage__rule-summary">
+                                <span class="manage__rule-summary-lead">If {{rule.matchMode == 'any' ? 'ANY' : 'ALL'}}:</span>
+                                <span ng-repeat="cond in rule.conditions track by $index" class="manage__rule-cond-chip">
+                                    {{getRuleFieldLabel(cond.field)}} <em>{{getRuleOperatorLabel(cond.operator)}}</em> "{{cond.value}}"<span ng-if="cond.caseSensitive"> (Aa)</span>
+                                </span>
+                            </div>
+                            <div class="manage__rule-summary  manage__rule-summary--actions">
+                                <span class="manage__rule-summary-lead">Then:</span>
+                                <span ng-if="rule.actions.markRead" class="manage__rule-action-chip">Mark as read</span>
+                                <span ng-if="rule.actions.save" class="manage__rule-action-chip">Save bookmark</span>
+                                <span ng-if="rule.actions.playSound" class="manage__rule-action-chip">Play sound</span>
+                                <span ng-if="rule.actions.desktopNotification" class="manage__rule-action-chip">Desktop notification</span>
+                                <span ng-if="rule.actions.tagId && getRuleTag(rule.actions.tagId)"
+                                      class="article__tag-item  article__tag-item--xs"
+                                      ng-style="getRuleTag(rule.actions.tagId).colorStyle">
+                                    {{getRuleTag(rule.actions.tagId).name}}
+                                </span>
+                                <span ng-if="rule.actions.points > 0"
+                                      class="manage__rule-action-chip  article__points"
+                                      ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                      title="{{rule.actions.points}} points">
+                                    <svg ng-repeat="n in pointScale" ng-if="n <= rule.actions.points" class="article__point-icon" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                        <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                    </svg>
+                                </span>
+                                <span ng-if="rule.actions.moveToTrash" class="manage__rule-action-chip  manage__rule-action-chip--danger">Move to Recycle Bin</span>
+                            </div>
+                        </div>
+                        <div class="manage__rule-controls">
+                            <a class="button2"
+                               ng-click="runSingleRuleNow(rule)"
+                               ng-class="{'button2--inactive': runningRules}"
+                               title="Run this rule on existing active articles">
+                                Run now
+                            </a>
+                            <a class="button2" ng-click="startEditRule(rule)">Edit</a>
+                            <span ng-show="showDelete" class="organize__delete-confirm">
+                                Delete?
+                                <a class="button2  button2--danger  organize__yes-btn" ng-click="deleteRule(rule)">Yes</a>
+                            </span>
+                            <a class="button2"
+                               ng-class="{'button2--danger': !showDelete, 'button2--icon-only': !showDelete}"
+                               ng-click="showDelete = !showDelete"
+                               title="{{showDelete ? 'Cancel delete' : 'Delete rule'}}">
+                                <svg ng-hide="showDelete" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="2.5 4.2 13.5 4.2"/>
+                                    <path d="M5.8 4.2V2.6h4.4v1.6"/>
+                                    <path d="M4 4.2l.8 9.2h6.4l.8-9.2"/>
+                                    <line x1="6.6" y1="6.6" x2="6.8" y2="11"/>
+                                    <line x1="9.4" y1="6.6" x2="9.2" y2="11"/>
+                                </svg>
+                                <span ng-show="showDelete">No</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
             <!-- PANE: SAVED -->
             <div ng-if="activeTab == 'saved'" class="manage__pane">
                 <div class="organize__section-head">
@@ -296,6 +545,14 @@
                             <strong>{{art.feed ? art.feed.title : art.feedUrl}}</strong>
                             <span>&middot; {{art.formattedDate}}</span>
                             <span>&middot; {{art.readingTime}} min read</span>
+                            <span ng-if="art.points > 0"
+                                  class="article__points"
+                                  ng-class="{'article__points--heart': config.pointsIcon == 'heart'}"
+                                  title="{{art.points}} {{art.points == 1 ? 'point' : 'points'}}">
+                                <svg ng-repeat="n in pointScale" ng-if="n <= art.points" class="article__point-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                    <path ng-attr-d="{{config.pointsIcon == 'heart' ? 'M8 14.1s-5.7-3.55-5.7-7.75A3.35 3.35 0 0 1 8 4.05a3.35 3.35 0 0 1 5.7 2.3C13.7 10.55 8 14.1 8 14.1z' : 'M8 1.35l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 11.88l-4.12 2.16.79-4.59L1.33 6.2l4.61-.67L8 1.35z'}}"/>
+                                </svg>
+                            </span>
                             <span ng-repeat="tag in art.tags" class="article__tag-item  article__tag-item--xs" ng-style="tag.colorStyle">{{tag.name}}</span>
                         </div>
                         <div class="manage__saved-actions">
@@ -355,8 +612,19 @@
                     
                     <div class="organize__portability-row">
                         <div class="organize__portability-info">
+                            <div class="organize__portability-title">Incoming content rules</div>
+                            <div class="organize__portability-hint">Import or export your {{allRules.length || 0}} content filtering rules alone as JSON.</div>
+                        </div>
+                        <div class="organize__portability-actions">
+                            <a class="button2" ng-click="openImportRules()">Import</a>
+                            <a class="button2" ng-click="exportRulesJson()" ng-class="{'button2--inactive': allRules.length == 0}">Export</a>
+                        </div>
+                    </div>
+                    
+                    <div class="organize__portability-row">
+                        <div class="organize__portability-info">
                             <div class="organize__portability-title">Full workspace snapshot</div>
-                            <div class="organize__portability-hint">Backup or restore folders, feeds, read state, notes, and preferences.</div>
+                            <div class="organize__portability-hint">Backup or restore folders, feeds, read state, notes, rules, and preferences.</div>
                         </div>
                         <div class="organize__portability-actions">
                             <a class="button2" ng-click="openRestoreSnapshot()">Restore</a>

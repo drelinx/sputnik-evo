@@ -428,12 +428,15 @@
                     options = options || {};
                     return apiPost('/api/articles/digest', {
                         feedUrl: feedUrl,
+                        feedCategory: options.feedCategory || '',
                         articles: harvestedArticles,
                         maxEntries: options.maxEntries,
                         entryContentMode: options.entryContentMode,
-                        excludePinnedFromCap: Boolean(options.excludePinnedFromCap)
-                    }).then(function () {
+                        excludePinnedFromCap: Boolean(options.excludePinnedFromCap),
+                        maxDeletedArticles: typeof options.maxDeletedArticles === 'number' ? options.maxDeletedArticles : null
+                    }).then(function (res) {
                         refreshDbSize();
+                        return res;
                     });
                 },
                 getArticles: function (feedUrls, from, to, options) {
@@ -462,6 +465,12 @@
                         note: note
                     });
                 },
+                setArticlePoints: function (guid, points) {
+                    return apiPost('/api/articles/points', {
+                        guid: guid,
+                        points: points
+                    });
+                },
                 getStats: function () {
                     return apiGet('/api/articles/stats');
                 },
@@ -471,10 +480,11 @@
                 exportAll: function () {
                     return apiGet('/api/articles/export-all');
                 },
-                restoreWorkspace: function (articles, tags) {
+                restoreWorkspace: function (articles, tags, rules) {
                     return apiPost('/api/workspace/restore', {
                         articles: articles,
-                        tags: tags
+                        tags: tags,
+                        rules: Array.isArray(rules) ? rules : []
                     });
                 },
                 seedSampleWorkspace: function () {
@@ -500,11 +510,14 @@
                         maxDeletedArticles: maxDeletedArticles
                     });
                 },
-                cleanArticles: function (feedUrls, olderThanTime, maxDeletedArticles) {
+                cleanArticles: function (feedUrls, olderThanTime, maxDeletedArticles, options) {
+                    options = options || {};
                     return apiPost('/api/articles/clean', {
                         feedUrls: feedUrls,
                         olderThanTime: olderThanTime,
-                        maxDeletedArticles: maxDeletedArticles
+                        maxDeletedArticles: maxDeletedArticles,
+                        keepTagged: Boolean(options.keepTagged),
+                        keepSaved: Boolean(options.keepSaved)
                     });
                 },
                 markAllAsRead: function (feedUrls, olderThanTime) {
@@ -571,6 +584,24 @@
                 },
                 removeTag: function (tagId) {
                     return apiMethod('/api/tags/' + encodeURIComponent(tagId), 'DELETE');
+                },
+                getRules: function () {
+                    return apiGet('/api/rules');
+                },
+                createRule: function (rule) {
+                    return apiPost('/api/rules', rule);
+                },
+                updateRule: function (ruleId, rule) {
+                    return apiMethod('/api/rules/' + encodeURIComponent(ruleId), 'PUT', rule);
+                },
+                deleteRule: function (ruleId) {
+                    return apiMethod('/api/rules/' + encodeURIComponent(ruleId), 'DELETE');
+                },
+                runRules: function (payload) {
+                    return apiPost('/api/rules/run', payload || {});
+                },
+                importRules: function (payload) {
+                    return apiPost('/api/rules/import', payload || {});
                 }
             };
         }

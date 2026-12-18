@@ -104,8 +104,11 @@ function initSputnikConfig() {
     if (userConf.uiDarkMode === undefined) {
         setUserConfProperty('uiDarkMode', false);
     }
-    if (userConf.saveArticleOnTag === undefined) {
-        setUserConfProperty('saveArticleOnTag', false);
+    if (userConf.saveArticleOnPoints === undefined) {
+        setUserConfProperty('saveArticleOnPoints', true);
+    }
+    if (userConf.saveArticleOnTag === undefined || !userConf._defaultsV4Applied) {
+        setUserConfProperty('saveArticleOnTag', true);
     }
     if (userConf.excludePinnedFromFeedCap === undefined || !userConf._defaultsV3Applied) {
         setUserConfProperty('excludePinnedFromFeedCap', true);
@@ -161,11 +164,17 @@ function initSputnikConfig() {
     if (userConf.articleSortDir === undefined) {
         setUserConfProperty('articleSortDir', 'desc');
     }
+    if (userConf.pointsIcon === undefined) {
+        setUserConfProperty('pointsIcon', 'star');
+    }
     if (userConf.scrollLinesPerJump === undefined || (!userConf._defaultsV3Applied && Number(userConf.scrollLinesPerJump) === 12)) {
         setUserConfProperty('scrollLinesPerJump', 15);
     }
     if (!userConf._defaultsV3Applied) {
         setUserConfProperty('_defaultsV3Applied', true);
+    }
+    if (!userConf._defaultsV4Applied) {
+        setUserConfProperty('_defaultsV4Applied', true);
     }
     
     return  {
@@ -310,6 +319,12 @@ function initSputnikConfig() {
         set uiDarkMode(value) {
             setUserConfProperty('uiDarkMode', Boolean(value));
         },
+        get saveArticleOnPoints() {
+            return Boolean(userConf.saveArticleOnPoints);
+        },
+        set saveArticleOnPoints(value) {
+            setUserConfProperty('saveArticleOnPoints', Boolean(value));
+        },
         get saveArticleOnTag() {
             return Boolean(userConf.saveArticleOnTag);
         },
@@ -425,13 +440,13 @@ function initSputnikConfig() {
         },
         get articleSortBy() {
             var v = userConf.articleSortBy;
-            if (v === 'published' || v === 'added' || v === 'author' || v === 'subject') {
+            if (v === 'published' || v === 'added' || v === 'author' || v === 'subject' || v === 'points') {
                 return v;
             }
             return 'published';
         },
         set articleSortBy(value) {
-            var valid = (value === 'published' || value === 'added' || value === 'author' || value === 'subject') ? value : 'published';
+            var valid = (value === 'published' || value === 'added' || value === 'author' || value === 'subject' || value === 'points') ? value : 'published';
             setUserConfProperty('articleSortBy', valid);
         },
         get articleSortDir() {
@@ -439,6 +454,12 @@ function initSputnikConfig() {
         },
         set articleSortDir(value) {
             setUserConfProperty('articleSortDir', value === 'asc' ? 'asc' : 'desc');
+        },
+        get pointsIcon() {
+            return userConf.pointsIcon === 'heart' ? 'heart' : 'star';
+        },
+        set pointsIcon(value) {
+            setUserConfProperty('pointsIcon', value === 'heart' ? 'heart' : 'star');
         },
         get scrollLinesPerJump() {
             var n = parseInt(userConf.scrollLinesPerJump, 10);

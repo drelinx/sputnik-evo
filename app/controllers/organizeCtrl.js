@@ -2,8 +2,10 @@
 
 function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, config) {
     
-    var VALID_TABS = ['feeds', 'folders', 'tags', 'saved', 'portability'];
+    var VALID_TABS = ['feeds', 'folders', 'tags', 'rules', 'saved', 'portability'];
     $scope.activeTab = VALID_TABS.indexOf($routeParams.tab) !== -1 ? $routeParams.tab : 'feeds';
+    $scope.config = config;
+    $scope.pointScale = [1, 2, 3, 4, 5];
     
     function downloadTextFile(filename, content, mimeType) {
         var blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
@@ -115,6 +117,7 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
             return f.url && f.url.indexOf('sample://') !== 0;
         }).length;
         $scope.allTags = articlesService.allTags;
+        $scope.allRules = articlesService.allRules;
         $scope.stats = articlesService.stats;
     }
     
@@ -125,6 +128,11 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
         $scope.activeTab = tab;
         if (tab === 'saved') {
             loadSavedArticles();
+        } else if (tab === 'rules') {
+            articlesService.reloadRules().then(function () {
+                $scope.allRules = articlesService.allRules;
+                safeApply();
+            });
         }
     };
     
@@ -201,6 +209,295 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
             $scope.$emit('showNotification', 'Tag deleted.');
             safeApply();
         });
+    };
+    
+    //---------------------------------------------------------
+    // Rules management
+    //---------------------------------------------------------
+    
+    $scope.ruleFieldOptions = [
+        { value: 'any', label: 'Title, Content, or Author' },
+        { value: 'title', label: 'Title' },
+        { value: 'content', label: 'Content / Body' },
+        { value: 'author', label: 'Author' },
+        { value: 'link', label: 'Link URL' }
+    ];
+    $scope.ruleOperatorOptions = [
+        { value: 'contains', label: 'contains' },
+        { value: 'not_contains', label: 'does not contain' },
+        { value: 'equals', label: 'equals' },
+        { value: 'not_equals', label: 'not equals' },
+        { value: 'starts_with', label: 'starts with' },
+        { value: 'ends_with', label: 'ends with' },
+        { value: 'regex', label: 'matches regex' }
+    ];
+    $scope.editingRule = null;
+    $scope.ruleError = '';
+    $scope.savingRule = false;
+    $scope.runningRules = false;
+    $scope.notificationPermission = (typeof window.Notification !== 'undefined') ? window.Notification.permission : 'unsupported';
+    
+    function makeBlankRuleDraft() {
+        return {
+            id: null,
+            name: '',
+            enabled: true,
+            scopeType: 'all',
+            scopeValue: '',
+            matchMode: 'all',
+            conditions: [
+                { field: 'title', operator: 'contains', value: '', caseSensitive: false }
+            ],
+            actions: {
+                markRead: false,
+                save: false,
+                moveToTrash: false,
+                playSound: false,
+                desktopNotification: false,
+                tagId: '',
+                points: 0
+            }
+        };
+    }
+    
+    $scope.startNewRule = function () {
+        $scope.ruleError = '';
+        $scope.editingRule = makeBlankRuleDraft();
+    };
+    
+    $scope.startEditRule = function (rule) {
+        if (!rule) { return; }
+        $scope.ruleError = '';
+        $scope.editingRule = {
+            id: rule.id,
+            name: rule.name || '',
+            enabled: rule.enabled !== false,
+            scopeType: rule.scopeType || 'all',
+            scopeValue: rule.scopeValue || '',
+            matchMode: rule.matchMode === 'any' ? 'any' : 'all',
+            conditions: (Array.isArray(rule.conditions) && rule.conditions.length > 0)
+                ? rule.conditions.map(function (c) {
+                    return {
+                        field: c.field || 'any',
+                        operator: c.operator || 'contains',
+                        value: c.value || '',
+                        caseSensitive: Boolean(c.caseSensitive)
+                    };
+                })
+                : [{ field: 'title', operator: 'contains', value: '', caseSensitive: false }],
+            actions: {
+                markRead: Boolean(rule.actions && rule.actions.markRead),
+                save: Boolean(rule.actions && rule.actions.save),
+                moveToTrash: Boolean(rule.actions && rule.actions.moveToTrash),
+                playSound: Boolean(rule.actions && rule.actions.playSound),
+                desktopNotification: Boolean(rule.actions && rule.actions.desktopNotification),
+                tagId: (rule.actions && rule.actions.tagId) || '',
+                points: (rule.actions && typeof rule.actions.points === 'number') ? rule.actions.points : 0
+            }
+        };
+    };
+    
+    $scope.cancelRuleEditor = function () {
+        $scope.editingRule = null;
+        $scope.ruleError = '';
+    };
+    
+    $scope.onRuleScopeTypeChange = function () {
+        if (!$scope.editingRule) { return; }
+        if ($scope.editingRule.scopeType === 'category') {
+            $scope.editingRule.scopeValue = ($scope.categoriesNames && $scope.categoriesNames[0]) || '';
+        } else if ($scope.editingRule.scopeType === 'feed') {
+            $scope.editingRule.scopeValue = ($scope.feeds && $scope.feeds[0] && $scope.feeds[0].url) || '';
+        } else {
+            $scope.editingRule.scopeValue = '';
+        }
+    };
+    
+    $scope.addRuleCondition = function () {
+        if (!$scope.editingRule) { return; }
+        $scope.editingRule.conditions.push({
+            field: 'title',
+            operator: 'contains',
+            value: '',
+            caseSensitive: false
+        });
+    };
+    
+    $scope.removeRuleCondition = function (idx) {
+        if (!$scope.editingRule || $scope.editingRule.conditions.length <= 1) {
+            return;
+        }
+        $scope.editingRule.conditions.splice(idx, 1);
+    };
+    
+    $scope.saveRule = function () {
+        if (!$scope.editingRule || $scope.savingRule) {
+            return;
+        }
+        $scope.ruleError = '';
+        var draft = $scope.editingRule;
+        var payload = {
+            name: (draft.name || '').trim(),
+            enabled: draft.enabled !== false,
+            scopeType: draft.scopeType || 'all',
+            scopeValue: draft.scopeType === 'all' ? '' : (draft.scopeValue || ''),
+            matchMode: draft.matchMode === 'any' ? 'any' : 'all',
+            conditions: (draft.conditions || []).map(function (c) {
+                return {
+                    field: c.field || 'any',
+                    operator: c.operator || 'contains',
+                    value: (c.value || '').trim(),
+                    caseSensitive: Boolean(c.caseSensitive)
+                };
+            }),
+            actions: {
+                markRead: Boolean(draft.actions && draft.actions.markRead),
+                save: Boolean(draft.actions && draft.actions.save),
+                moveToTrash: Boolean(draft.actions && draft.actions.moveToTrash),
+                playSound: Boolean(draft.actions && draft.actions.playSound),
+                desktopNotification: Boolean(draft.actions && draft.actions.desktopNotification),
+                tagId: (draft.actions && draft.actions.tagId) || '',
+                points: parseInt((draft.actions && draft.actions.points) || 0, 10) || 0
+            }
+        };
+        
+        $scope.savingRule = true;
+        var reqPromise = draft.id
+            ? articlesService.updateRule(draft.id, payload)
+            : articlesService.createRule(payload);
+        
+        reqPromise.then(function () {
+            $scope.savingRule = false;
+            $scope.allRules = articlesService.allRules;
+            $scope.editingRule = null;
+            $scope.$emit('showNotification', draft.id ? 'Rule updated.' : 'Rule created.');
+            safeApply();
+        }, function (err) {
+            $scope.savingRule = false;
+            $scope.ruleError = (err && err.message) ? err.message : 'Could not save rule. Check rule name, conditions, and actions.';
+            safeApply();
+        });
+    };
+    
+    $scope.testRuleSound = function () {
+        articlesService.playRuleSound(true);
+    };
+    
+    $scope.onDesktopNotificationToggle = function () {
+        if ($scope.editingRule && $scope.editingRule.actions && $scope.editingRule.actions.desktopNotification) {
+            articlesService.requestNotificationPermission().then(function (perm) {
+                $scope.notificationPermission = perm;
+                safeApply();
+            });
+        }
+    };
+    
+    $scope.toggleRuleEnabled = function (rule) {
+        if (!rule) { return; }
+        var nextState = !rule.enabled;
+        articlesService.updateRule(rule.id, { enabled: nextState }).then(function () {
+            $scope.allRules = articlesService.allRules;
+            $scope.$emit('showNotification', nextState ? 'Rule enabled.' : 'Rule paused.');
+            safeApply();
+        });
+    };
+    
+    $scope.deleteRule = function (rule) {
+        if (!rule) { return; }
+        articlesService.deleteRule(rule.id).then(function () {
+            $scope.allRules = articlesService.allRules;
+            if ($scope.editingRule && $scope.editingRule.id === rule.id) {
+                $scope.editingRule = null;
+            }
+            $scope.$emit('showNotification', 'Rule deleted.');
+            safeApply();
+        });
+    };
+    
+    $scope.runAllRulesNow = function () {
+        if ($scope.runningRules || !$scope.allRules || $scope.allRules.length === 0) {
+            return;
+        }
+        $scope.runningRules = true;
+        articlesService.runRules(null).then(function (res) {
+            $scope.runningRules = false;
+            $scope.allRules = articlesService.allRules;
+            var matched = (res && res.matchedCount) || 0;
+            var updated = (res && res.updatedCount) || 0;
+            var msg = matched > 0
+                ? ('Rules matched ' + matched + ' article' + (matched === 1 ? '' : 's') + ' (' + updated + ' updated).')
+                : 'No active articles matched enabled rules.';
+            $scope.$emit('showNotification', msg);
+            safeApply();
+        }, function () {
+            $scope.runningRules = false;
+            safeApply();
+        });
+    };
+    
+    $scope.runSingleRuleNow = function (rule) {
+        if (!rule || $scope.runningRules) {
+            return;
+        }
+        $scope.runningRules = true;
+        articlesService.runRules(rule.id).then(function (res) {
+            $scope.runningRules = false;
+            $scope.allRules = articlesService.allRules;
+            var matched = (res && res.matchedCount) || 0;
+            var updated = (res && res.updatedCount) || 0;
+            var msg = matched > 0
+                ? ('"' + rule.name + '" matched ' + matched + ' article' + (matched === 1 ? '' : 's') + ' (' + updated + ' updated).')
+                : ('No active articles matched "' + rule.name + '".');
+            $scope.$emit('showNotification', msg);
+            safeApply();
+        }, function () {
+            $scope.runningRules = false;
+            safeApply();
+        });
+    };
+    
+    $scope.getRuleScopeLabel = function (rule) {
+        if (!rule || rule.scopeType === 'all' || !rule.scopeValue) {
+            return 'All feeds';
+        }
+        if (rule.scopeType === 'category') {
+            return 'Folder: ' + rule.scopeValue;
+        }
+        if (rule.scopeType === 'feed') {
+            var feed = feedsService.getFeedByUrl(rule.scopeValue);
+            return 'Feed: ' + (feed ? feed.title : rule.scopeValue);
+        }
+        return 'All feeds';
+    };
+    
+    $scope.getRuleFieldLabel = function (field) {
+        for (var i = 0; i < $scope.ruleFieldOptions.length; i += 1) {
+            if ($scope.ruleFieldOptions[i].value === field) {
+                return $scope.ruleFieldOptions[i].label;
+            }
+        }
+        return 'Text';
+    };
+    
+    $scope.getRuleOperatorLabel = function (op) {
+        for (var i = 0; i < $scope.ruleOperatorOptions.length; i += 1) {
+            if ($scope.ruleOperatorOptions[i].value === op) {
+                return $scope.ruleOperatorOptions[i].label;
+            }
+        }
+        return op || 'contains';
+    };
+    
+    $scope.getRuleTag = function (tagId) {
+        if (!tagId || !Array.isArray($scope.allTags)) {
+            return null;
+        }
+        for (var i = 0; i < $scope.allTags.length; i += 1) {
+            if ($scope.allTags[i]._id === tagId) {
+                return $scope.allTags[i];
+            }
+        }
+        return null;
     };
     
     //---------------------------------------------------------
@@ -302,6 +599,20 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
         });
     };
     
+    $scope.exportRulesJson = function () {
+        if (!$scope.allRules || $scope.allRules.length === 0) {
+            return;
+        }
+        articlesService.exportRulesSnapshot(config).then(function (payload) {
+            downloadTextFile('sputnik-rules-backup.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+            $scope.$emit('showNotification', 'Rules JSON backup downloaded.');
+        });
+    };
+    
+    $scope.openImportRules = function () {
+        angular.element('#organizeImportRulesInput').trigger('click');
+    };
+    
     $scope.exportWorkspaceSnapshot = function () {
         articlesService.exportWorkspaceSnapshot(config).then(function (snapshot) {
             downloadTextFile('sputnik-workspace-backup.json', JSON.stringify(snapshot, null, 2), 'application/json;charset=utf-8');
@@ -368,11 +679,50 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
             };
             reader.readAsText(file, 'utf-8');
         });
+        
+        angular.element('#organizeImportRulesInput').on('change', function () {
+            var inputEl = this;
+            var file = inputEl.files && inputEl.files[0];
+            if (!file) { return; }
+            var reader = new FileReader();
+            reader.onload = function (evt) {
+                var raw = evt.target.result;
+                inputEl.value = '';
+                try {
+                    var parsed = JSON.parse(raw);
+                    articlesService.importRulesSnapshot(parsed).then(function (res) {
+                        $scope.allRules = articlesService.allRules;
+                        $scope.allTags = articlesService.allTags;
+                        var added = (res && res.importedCount) || 0;
+                        var updated = (res && res.updatedCount) || 0;
+                        var skipped = (res && res.skippedCount) || 0;
+                        var parts = [];
+                        if (added > 0) { parts.push(added + ' imported'); }
+                        if (updated > 0) { parts.push(updated + ' updated'); }
+                        if (skipped > 0) { parts.push(skipped + ' skipped'); }
+                        var msg = parts.length > 0 ? ('Rules: ' + parts.join(', ') + '.') : 'Rules imported.';
+                        $scope.$emit('showNotification', msg);
+                        safeApply();
+                    }, function (err) {
+                        $scope.$emit('showNotification', (err && err.message) ? err.message : 'Invalid rules JSON file.');
+                        safeApply();
+                    });
+                } catch (e) {
+                    $scope.$emit('showNotification', 'Could not parse rules JSON file.');
+                    safeApply();
+                }
+            };
+            reader.readAsText(file, 'utf-8');
+        });
     }, 0);
     
     $scope.$on('changed', refresh);
     $scope.$on('tagsListChanged', function () {
         $scope.allTags = articlesService.allTags;
+        safeApply();
+    });
+    $scope.$on('rulesListChanged', function () {
+        $scope.allRules = articlesService.allRules;
         safeApply();
     });
     $scope.$on('statsUpdated', function () {
@@ -391,6 +741,7 @@ function OrganizeCtrl($scope, $routeParams, feedsService, articlesService, confi
     
     refresh();
     loadSavedArticles();
+    articlesService.reloadRules();
     articlesService.refreshStats();
 }
 
